@@ -12,7 +12,7 @@
  * - Dynamic metric/imperial 2D scale bar, Offline Stealth Grid toggle & zoom +/- controls.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { encryptedVaultService } from '../../services/native/EncryptedVaultService';
 import {
@@ -21,6 +21,7 @@ import {
   Image,
   TouchableOpacity,
   StyleSheet,
+  PanResponder,
   type LayoutChangeEvent,
 } from 'react-native';
 import Svg, {
@@ -39,6 +40,7 @@ import {
   computeFitViewport,
   latLonToWorldPx,
   metersPerPixel,
+  worldPxToLatLon,
   type RoutePoint,
 } from '../../utils/routeGeometry';
 
@@ -86,6 +88,10 @@ interface Kratos2DMapProps {
    * vector topo grid) so zero GPS tile coordinates leave the device.
    */
   stealthOffline?: boolean;
+  /** Enable 2D swipe-to-pan (default: true). */
+  interactive?: boolean;
+  /** Notifies parent ScrollViews to pause vertical scrolling while dragging the map. */
+  onInteractionChange?: (dragging: boolean) => void;
   onRecenter?: () => void;
 }
 
@@ -109,14 +115,20 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
   height = 220,
   accentColor = theme.colors.violetBright,
   distanceLabel,
-  showZoomControls = mode === 'live',
+  showZoomControls = mode === 'live' || mode === 'preview',
   stealthOffline,
+  interactive = true,
+  onInteractionChange,
+  onRecenter,
 }) => {
   const [size, setSize] = useState({ width: 340, height });
   const [liveZoom, setLiveZoom] = useState(15);
   const [userStealthPref, setUserStealthPref] = useState(false);
+  const [manualCenter, setManualCenter] = useState<{ lat: number; lon: number } | null>(null);
+  const [dragDelta, setDragDelta] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
   const isStealthActive = stealthOffline === true || (stealthOffline === undefined && userStealthPref);
+  const isPanned = manualCenter !== null || dragDelta.dx !== 0 || dragDelta.dy !== 0;
 
   useEffect(() => {
     if (stealthOffline !== undefined) return;
@@ -143,6 +155,12 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
     }
   };
 
+  const handleRecenter = () => {
+    setManualCenter(null);
+    setDragDelta({ dx: 0, dy: 0 });
+    onRecenter?.();
+  };
+
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height: h } = e.nativeEvent.layout;
     if (width > 0 && h > 0 && (Math.abs(width - size.width) > 2 || Math.abs(h - size.height) > 2)) {
@@ -150,16 +168,16 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
     }
   };
 
-  // Resolve viewport center + zoom
-  const viewport = useMemo(() => {
+  // Resolve base viewport center + zoom (auto-follow cursor or fitted summary route)
+  const autoViewport = useMemo(() => {
     if (mode === 'summary' && points.length >= 2) {
-      return computeFitViewport(points, size.width, size.height, 34, 4, 17);
+      return computeFitViewport(points, size.width, size.height, 34, 4, MAX_TILE_NETWORK_ZOOM);
     }
     if (cursor) {
       return {
         centerLat: cursor.lat,
         centerLon: cursor.lon,
-        zoom: mode === 'preview' ? 15 : liveZoom,
+        zoom: liveZoom,
       };
     }
     if (points.length > 0) {
@@ -167,17 +185,83 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
       return {
         centerLat: last.lat,
         centerLon: last.lon,
-        zoom: mode === 'preview' ? 15 : liveZoom,
+        zoom: liveZoom,
       };
     }
     return null;
   }, [mode, points, cursor, size.width, size.height, liveZoom]);
 
-  // Compute slippy tiles covering viewport (skipped completely in Offline Stealth mode)
+  const viewport = useMemo(() => {
+    if (!autoViewport) return null;
+    if (manualCenter) {
+      return {
+        centerLat: manualCenter.lat,
+        centerLon: manualCenter.lon,
+        zoom: mode === 'summary' ? autoViewport.zoom : liveZoom,
+      };
+    }
+    return autoViewport;
+  }, [autoViewport, manualCenter, mode, liveZoom]);
+
+  // Keep latest viewport & callbacks in refs so PanResponder never reads stale closures
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const onInteractionChangeRef = useRef(onInteractionChange);
+  onInteractionChangeRef.current = onInteractionChange;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_evt, gs) =>
+        interactiveRef.current &&
+        viewportRef.current !== null &&
+        (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4),
+      onMoveShouldSetPanResponderCapture: (_evt, gs) =>
+        interactiveRef.current &&
+        viewportRef.current !== null &&
+        (Math.abs(gs.dx) > 6 || Math.abs(gs.dy) > 6),
+      onPanResponderGrant: () => {
+        onInteractionChangeRef.current?.(true);
+      },
+      onPanResponderMove: (_evt, gs) => {
+        setDragDelta({ dx: gs.dx, dy: gs.dy });
+      },
+      onPanResponderRelease: (_evt, gs) => {
+        const vp = viewportRef.current;
+        if (vp && (Math.abs(gs.dx) > 1 || Math.abs(gs.dy) > 1)) {
+          const z = Math.max(2, Math.min(MAX_TILE_NETWORK_ZOOM, Math.round(vp.zoom)));
+          const baseWorld = latLonToWorldPx(vp.centerLat, vp.centerLon, z, TILE_SIZE);
+          const nextCenter = worldPxToLatLon(
+            baseWorld.x - gs.dx,
+            baseWorld.y - gs.dy,
+            z,
+            TILE_SIZE
+          );
+          setManualCenter(nextCenter);
+        }
+        setDragDelta({ dx: 0, dy: 0 });
+        onInteractionChangeRef.current?.(false);
+      },
+      onPanResponderTerminate: () => {
+        setDragDelta({ dx: 0, dy: 0 });
+        onInteractionChangeRef.current?.(false);
+      },
+      onPanResponderTerminationRequest: () => false,
+    })
+  ).current;
+
+  // Compute slippy tiles covering viewport (including live drag offset; skipped in Stealth mode)
   const tileLayer = useMemo(() => {
     if (!viewport) return { tiles: [], centerWorld: { x: 0, y: 0 } };
     const z = Math.max(2, Math.min(MAX_TILE_NETWORK_ZOOM, Math.round(viewport.zoom)));
-    const centerWorld = latLonToWorldPx(viewport.centerLat, viewport.centerLon, z, TILE_SIZE);
+    const baseWorld = latLonToWorldPx(viewport.centerLat, viewport.centerLon, z, TILE_SIZE);
+    const centerWorld = {
+      x: baseWorld.x - dragDelta.dx,
+      y: baseWorld.y - dragDelta.dy,
+    };
     if (isStealthActive) {
       return { tiles: [], centerWorld, z };
     }
@@ -207,7 +291,7 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
       }
     }
     return { tiles, centerWorld, z };
-  }, [viewport, size.width, size.height, isStealthActive]);
+  }, [viewport, dragDelta.dx, dragDelta.dy, size.width, size.height, isStealthActive]);
 
   // Project route points to screen SVG coords
   const projected = useMemo(() => {
@@ -276,7 +360,11 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
       : 0;
 
   return (
-    <View style={[styles.frame, { height }]} onLayout={handleLayout}>
+    <View
+      style={[styles.frame, { height }]}
+      onLayout={handleLayout}
+      {...panResponder.panHandlers}
+    >
       {/* Offline-safe subtle topographic dark grid backdrop */}
       <Svg width={size.width} height={size.height} style={StyleSheet.absoluteFill}>
         {[0.25, 0.5, 0.75].map((f) => (
@@ -463,35 +551,51 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
         </View>
       )}
 
-      {/* Zoom +/- & Stealth Offline Grid controls in live mode */}
-      {showZoomControls && viewport && (
+      {/* Right-side Controls: Recenter Cursor, Stealth Offline Grid, Zoom +/- */}
+      {viewport && (showZoomControls || isPanned) && (
         <View style={styles.zoomControls}>
           <TouchableOpacity
-            style={[styles.zoomBtn, isStealthActive && styles.zoomBtnStealthActive]}
-            onPress={toggleStealthMode}
+            style={[styles.zoomBtn, isPanned && styles.zoomBtnRecenterActive]}
+            onPress={handleRecenter}
             activeOpacity={0.75}
-            accessibilityLabel="Toggle offline stealth map grid"
+            accessibilityLabel="Recenter map on GPS cursor"
           >
             <Ionicons
-              name={isStealthActive ? 'shield-checkmark' : 'eye-off-outline'}
+              name="locate"
               size={15}
-              color={isStealthActive ? '#4ADE80' : theme.colors.textBright}
+              color={isPanned ? '#E9D5FF' : theme.colors.textBright}
             />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.zoomBtn}
-            onPress={() => setLiveZoom((z) => Math.min(MAX_TILE_NETWORK_ZOOM, z + 1))}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="add" size={16} color={theme.colors.textBright} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.zoomBtn}
-            onPress={() => setLiveZoom((z) => Math.max(12, z - 1))}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="remove" size={16} color={theme.colors.textBright} />
-          </TouchableOpacity>
+          {showZoomControls && (
+            <>
+              <TouchableOpacity
+                style={[styles.zoomBtn, isStealthActive && styles.zoomBtnStealthActive]}
+                onPress={toggleStealthMode}
+                activeOpacity={0.75}
+                accessibilityLabel="Toggle offline stealth map grid"
+              >
+                <Ionicons
+                  name={isStealthActive ? 'shield-checkmark' : 'eye-off-outline'}
+                  size={15}
+                  color={isStealthActive ? '#4ADE80' : theme.colors.textBright}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.zoomBtn}
+                onPress={() => setLiveZoom((z) => Math.min(MAX_TILE_NETWORK_ZOOM, z + 1))}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="add" size={16} color={theme.colors.textBright} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.zoomBtn}
+                onPress={() => setLiveZoom((z) => Math.max(11, z - 1))}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="remove" size={16} color={theme.colors.textBright} />
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       )}
 
@@ -581,6 +685,10 @@ const styles = StyleSheet.create({
   zoomBtnStealthActive: {
     borderColor: 'rgba(74, 222, 128, 0.65)',
     backgroundColor: 'rgba(20, 48, 32, 0.9)',
+  },
+  zoomBtnRecenterActive: {
+    borderColor: 'rgba(168, 85, 247, 0.9)',
+    backgroundColor: 'rgba(109, 40, 217, 0.88)',
   },
   bottomBar: {
     position: 'absolute',

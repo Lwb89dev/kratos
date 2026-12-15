@@ -17,6 +17,12 @@
       <category android:name="android.intent.category.BROWSABLE"/>
       <data android:scheme="https"/>
     </intent>
+    <!-- Lightning wallet donation deep links (lightning:lwb89@blink.sv) -->
+    <intent>
+      <action android:name="android.intent.action.VIEW"/>
+      <category android:name="android.intent.category.BROWSABLE"/>
+      <data android:scheme="lightning"/>
+    </intent>
     <!-- NIP-55 Amber signer -->
     <package android:name="com.greenart7c3.nostrsigner"/>
     <intent>

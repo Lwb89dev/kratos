@@ -83,6 +83,7 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const [watchNote, setWatchNote] = useState<string | null>(null);
   const [showIdleMapPreview, setShowIdleMapPreview] = useState(false);
+  const [isMapDragging, setIsMapDragging] = useState(false);
   const [gpsWarmup, setGpsWarmup] = useState<GpsWarmupSnapshot>({
     phase: 'acquiring',
     cached: false,
@@ -677,22 +678,27 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
               )}
             </View>
 
-            {/* Optional 2D GPS Lock Preview Map when toggled by user */}
+            {/* Optional 2D GPS Lock Preview Map when toggled by user (swipeable + recenter) */}
             {showIdleMapPreview && (
               <View style={styles.previewMapWrap}>
                 <Kratos2DMap
                   mode="preview"
                   points={[]}
                   cursor={liveCursor}
-                  height={160}
+                  height={186}
                   accentColor={activeConfig.accentColor}
-                  showZoomControls={false}
+                  showZoomControls={true}
                 />
               </View>
             )}
 
             {/* Centerpiece Forged Hero Start Button */}
-            <View style={styles.idleCenteredContainer}>
+            <View
+              style={[
+                styles.idleCenteredContainer,
+                showIdleMapPreview && styles.idleCenteredCompact,
+              ]}
+            >
               <HoldToStartButton
                 label={`Start ${activeConfig.shortLabel}`}
                 onHoldComplete={handleHoldComplete}
@@ -703,7 +709,12 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
                 iconName={activeConfig.icon}
               />
 
-              <View style={styles.statusStrip}>
+              <View
+                style={[
+                  styles.statusStrip,
+                  showIdleMapPreview && styles.statusStripCompact,
+                ]}
+              >
                 <TouchableOpacity
                   style={styles.statusPill}
                   onPress={() => aospLocationService.startWarmup().catch(() => {})}
@@ -738,6 +749,7 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
             style={styles.scrollableContent}
             contentContainerStyle={styles.trackingScrollContent}
             showsVerticalScrollIndicator={false}
+            scrollEnabled={!isMapDragging}
           >
             <View style={styles.activeSportHeader}>
               <View style={[styles.livePill, isPaused && styles.pausedPill]}>
@@ -766,6 +778,7 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
                 accentColor={activeConfig.accentColor}
                 distanceLabel={metrics.distance}
                 showZoomControls={true}
+                onInteractionChange={setIsMapDragging}
               />
             </View>
 
@@ -914,13 +927,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   previewMapWrap: {
-    marginTop: 12,
+    marginTop: 10,
   },
   idleCenteredContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 12,
+  },
+  idleCenteredCompact: {
+    paddingVertical: 4,
   },
   statusStrip: {
     flexDirection: 'row',
@@ -929,6 +945,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 10,
     marginTop: 14,
+  },
+  statusStripCompact: {
+    marginTop: 8,
   },
   statusPill: {
     flexDirection: 'row',

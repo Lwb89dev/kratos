@@ -39,20 +39,36 @@ const RESPONSIVE_LARGE = Math.min(Math.round(SCREEN_WIDTH * 0.64), 268);
 
 const sizeConfigs = {
   default: {
-    svgSize: 148,
-    containerSize: 168,
-    strokeWidth: 4,
-    labelFontSize: 15,
-    hintFontSize: 10,
-    iconSize: 22,
+    svgSize: 170,
+    containerSize: 182,
+    strokeWidth: 4.5,
+    ringInset: 13,
+    innerGap: 5,
+    iconBadgeSize: 34,
+    iconSize: 18,
+    iconMarginBottom: 5,
+    labelFontSize: 13,
+    labelLetterSpacing: 1.0,
+    hintFontSize: 8.5,
+    hintLetterSpacing: 1.3,
+    hintMarginTop: 3,
+    labelMaxWidth: 104,
   },
   large: {
     svgSize: RESPONSIVE_LARGE,
     containerSize: RESPONSIVE_LARGE + 24,
     strokeWidth: 7,
-    labelFontSize: 22,
-    hintFontSize: 11,
+    ringInset: 18,
+    innerGap: 6,
+    iconBadgeSize: 52,
     iconSize: 30,
+    iconMarginBottom: 10,
+    labelFontSize: 22,
+    labelLetterSpacing: 1.8,
+    hintFontSize: 11,
+    hintLetterSpacing: 2.2,
+    hintMarginTop: 6,
+    labelMaxWidth: RESPONSIVE_LARGE - 64,
   },
 };
 
@@ -96,8 +112,8 @@ export const HoldToStartButton: React.FC<HoldToStartButtonProps> = ({
   const center = svgSize / 2;
 
   const outerCompassR = svgSize / 2 - 6;
-  const radius = outerCompassR - 18;
-  const innerShieldR = radius - strokeWidth - 6;
+  const radius = outerCompassR - config.ringInset;
+  const innerShieldR = radius - strokeWidth - config.innerGap;
   const circumference = 2 * Math.PI * radius;
 
   const strokeDashoffset = progressAnim.interpolate({
@@ -291,26 +307,52 @@ export const HoldToStartButton: React.FC<HoldToStartButtonProps> = ({
       </View>
 
       {/* Center Emblem / Label Stack */}
-      <View pointerEvents="none" style={styles.labelContainer}>
-        <View style={[styles.iconBadge, { borderColor: `${accentColor}55` }]}>
+      <View
+        pointerEvents="none"
+        style={[styles.labelContainer, { maxWidth: config.labelMaxWidth }]}
+      >
+        <View
+          style={[
+            styles.iconBadge,
+            {
+              width: config.iconBadgeSize,
+              height: config.iconBadgeSize,
+              borderRadius: config.iconBadgeSize / 2,
+              marginBottom: config.iconMarginBottom,
+              borderColor: `${accentColor}55`,
+            },
+          ]}
+        >
           <Ionicons name={iconName as any} size={config.iconSize} color={accentColor} />
         </View>
         <Text
           style={[
             styles.label,
-            { fontSize: config.labelFontSize },
+            {
+              fontSize: config.labelFontSize,
+              letterSpacing: config.labelLetterSpacing,
+            },
             disabled && styles.labelDisabled,
           ]}
           numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
         >
           {label.toUpperCase()}
         </Text>
         <Text
           style={[
             styles.hint,
-            { fontSize: config.hintFontSize },
+            {
+              fontSize: config.hintFontSize,
+              letterSpacing: config.hintLetterSpacing,
+              marginTop: config.hintMarginTop,
+            },
             disabled && styles.hintDisabled,
           ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
         >
           HOLD TO ENGAGE
         </Text>
@@ -335,23 +377,18 @@ const styles = StyleSheet.create({
   labelContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 6,
     zIndex: 2,
   },
   iconBadge: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
     backgroundColor: 'rgba(139, 92, 246, 0.16)',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
   },
   label: {
     fontWeight: '800',
     color: theme.colors.textBright,
-    letterSpacing: 1.8,
     textAlign: 'center',
   },
   labelDisabled: {
@@ -359,9 +396,8 @@ const styles = StyleSheet.create({
   },
   hint: {
     color: theme.colors.violetBright,
-    marginTop: 6,
     fontWeight: '700',
-    letterSpacing: 2.2,
+    textAlign: 'center',
   },
   hintDisabled: {
     color: theme.colors.border,

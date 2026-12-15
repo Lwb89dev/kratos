@@ -19,6 +19,7 @@ import { FitnessTrackingSection } from '../components/settings/FitnessTrackingSe
 import { NostrPostingSection } from '../components/settings/NostrPostingSection';
 import { DataBackupSection } from '../components/settings/DataBackupSection';
 import { PasswordSection } from '../components/settings/PasswordSection';
+import { DonateSection } from '../components/settings/DonateSection';
 import { SupportLegalSection } from '../components/settings/SupportLegalSection';
 import { AccountActionsSection } from '../components/settings/AccountActionsSection';
 
@@ -91,6 +92,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onCopyNpub={state.handleCopyNpub}
             onCopyAgentPrompt={state.handleCopyAgentPrompt}
           />
+
+          <DonateSection />
 
           <SupportLegalSection
             onHelp={onHelp}

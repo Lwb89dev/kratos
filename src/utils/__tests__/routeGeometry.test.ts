@@ -6,8 +6,10 @@ import {
   encodeGeohash,
   encodePolyline,
   inferTerrain,
+  latLonToWorldPx,
   simplifyRoutePoints,
   vincentyMeters,
+  worldPxToLatLon,
   type RoutePoint,
 } from '../routeGeometry';
 import {
@@ -250,5 +252,12 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
     expect(vp.zoom).toBe(17);
     expect(vp.centerLat).toBeCloseTo(45.4642, 5);
     expect(vp.centerLon).toBeCloseTo(9.19, 5);
+  });
+
+  test('worldPxToLatLon accurately inverts latLonToWorldPx for map swipe panning', () => {
+    const px = latLonToWorldPx(45.4642, 9.19, 15, 256);
+    const back = worldPxToLatLon(px.x, px.y, 15, 256);
+    expect(back.lat).toBeCloseTo(45.4642, 5);
+    expect(back.lon).toBeCloseTo(9.19, 5);
   });
 });

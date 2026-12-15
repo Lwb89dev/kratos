@@ -100,6 +100,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   );
   const [publishState, setPublishState] = useState<PublishState>('ready');
   const [publishedWithMap, setPublishedWithMap] = useState<boolean>(false);
+  const [isMapDragging, setIsMapDragging] = useState<boolean>(false);
   const publishingRef = useRef(false);
 
   useEffect(() => {
@@ -290,6 +291,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             <ScrollView
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.scrollContent}
+              scrollEnabled={!isMapDragging}
             >
               {/* Recorded 2D Route Map Preview (Zero external tile requests while map is private!) */}
               {hasRoute && (
@@ -302,6 +304,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                     distanceLabel={formatDistance(workout.distance)}
                     showZoomControls={false}
                     stealthOffline={!includeRouteMap}
+                    onInteractionChange={setIsMapDragging}
                   />
                   {!includeRouteMap && (
                     <View style={styles.privacyMapMask}>

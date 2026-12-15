@@ -179,6 +179,27 @@ export function latLonToWorldPx(
 }
 
 /**
+ * Inverse Web Mercator projection: convert world pixel coordinates at zoom z back to (lat, lon).
+ */
+export function worldPxToLatLon(
+  x: number,
+  y: number,
+  zoom: number,
+  tileSize = 256
+): { lat: number; lon: number } {
+  const scale = tileSize * Math.pow(2, zoom);
+  const wrappedX = ((x % scale) + scale) % scale;
+  const clampedY = Math.max(0, Math.min(scale, y));
+  const lon = (wrappedX / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * clampedY) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return {
+    lat: Math.max(-85.05112878, Math.min(85.05112878, lat)),
+    lon,
+  };
+}
+
+/**
  * Ground resolution in meters per CSS pixel at a given latitude and zoom.
  */
 export function metersPerPixel(lat: number, zoom: number): number {
