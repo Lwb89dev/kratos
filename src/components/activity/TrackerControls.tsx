@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { theme } from '../../styles/theme';
 
@@ -47,6 +48,7 @@ export const TrackerControls: React.FC<TrackerControlsProps> = ({
   onHoldFinishSave,
   onLap,
 }) => {
+  const insets = useSafeAreaInsets();
   const holdAnim = useRef(new Animated.Value(0)).current;
   const completedHoldRef = useRef(false);
   const pressStartMsRef = useRef(0);
@@ -93,7 +95,12 @@ export const TrackerControls: React.FC<TrackerControlsProps> = ({
   };
 
   return (
-    <View style={styles.fixedControlsWrapper}>
+    <View
+      style={[
+        styles.fixedControlsWrapper,
+        { paddingBottom: Math.max(insets.bottom, 16) },
+      ]}
+    >
       <View style={styles.controlsContainer}>
         {onLap && (
           <View style={styles.btnCol}>

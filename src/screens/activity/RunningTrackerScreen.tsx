@@ -222,8 +222,8 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   }, [isTracking, isPaused]);
 
   useEffect(() => {
-    onWorkoutStateChange?.(isTracking && !isPaused);
-  }, [isTracking, isPaused, onWorkoutStateChange]);
+    onWorkoutStateChange?.(isTracking);
+  }, [isTracking, onWorkoutStateChange]);
 
   useActiveRunGuard(navigation, isTrackingRef, isPausedRef, () => setIsTracking(false));
 
@@ -791,6 +791,7 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
             contentContainerStyle={styles.trackingScrollContent}
             showsVerticalScrollIndicator={false}
             scrollEnabled={!isMapDragging}
+            nestedScrollEnabled={true}
           >
             <View style={styles.activeSportHeader}>
               <View style={[styles.livePill, isPaused && styles.pausedPill]}>

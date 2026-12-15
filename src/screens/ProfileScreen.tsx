@@ -24,13 +24,27 @@ import { RunningTrackerScreen } from './activity/RunningTrackerScreen';
 interface ProfileScreenProps {
   user: User;
   onRefresh?: () => void | Promise<void>;
+  onWorkoutStateChange?: (isActive: boolean) => void;
 }
 
-const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({ user, onRefresh }) => {
+const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({
+  user,
+  onRefresh,
+  onWorkoutStateChange,
+}) => {
   const navigation = useNavigation<any>();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isWorkoutActive, setIsWorkoutActive] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState<number>(0);
+
+  const handleWorkoutStateChange = useCallback(
+    (active: boolean) => {
+      setIsWorkoutActive(active);
+      onWorkoutStateChange?.(active);
+    },
+    [onWorkoutStateChange]
+  );
 
   // Location permission: null until the first check resolves, so the location gate never flashes
   const [permissionsReady, setPermissionsReady] = useState<boolean | null>(null);
@@ -98,7 +112,7 @@ const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({ user, onRefresh 
     // tracker and resumes it.
     return (
       <ScreenErrorBoundary screenName="Workout Tracker">
-        <RunningTrackerScreen onWorkoutStateChange={setIsWorkoutActive} />
+        <RunningTrackerScreen onWorkoutStateChange={handleWorkoutStateChange} />
       </ScreenErrorBoundary>
     );
   };
@@ -118,13 +132,26 @@ const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({ user, onRefresh 
           or not, so the tracker component below keeps a stable position in the
           tree and React does not unmount it when isWorkoutActive flips.
           scrollEnabled toggles pull-to-refresh off during a workout. */}
-      <View style={isWorkoutActive ? styles.fullScreenTracker : styles.ownerContent}>
+      <View
+        style={isWorkoutActive ? styles.fullScreenTracker : styles.ownerContent}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (h > 0 && Math.abs(h - viewportHeight) > 1) {
+            setViewportHeight(h);
+          }
+        }}
+      >
           <OstrichRefreshScrollView
             style={styles.ownerScroll}
-            contentContainerStyle={styles.ownerScrollContent}
+            contentContainerStyle={
+              isWorkoutActive && viewportHeight > 0
+                ? { height: viewportHeight }
+                : styles.ownerScrollContent
+            }
             refreshing={!isWorkoutActive && isRefreshing}
             onRefresh={handleRefresh}
             scrollEnabled={!isWorkoutActive}
+            nestedScrollEnabled={true}
             showsVerticalScrollIndicator={false}
           >
             {!isWorkoutActive && (
@@ -163,6 +190,7 @@ const styles = StyleSheet.create({
   ownerContent: { flex: 1, paddingHorizontal: 16, paddingBottom: 16 },
   ownerScroll: { flex: 1 },
   ownerScrollContent: { flexGrow: 1, paddingTop: 8 },
+  activeScrollContent: { flex: 1 },
   sectionGap: { marginBottom: 12 },
   trackerContainer: {
     flex: 1,

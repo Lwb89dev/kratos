@@ -2,7 +2,7 @@
  * BottomTabNavigator - Kratos primary navigation with custom zero-clipping Obsidian Tab Bar.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Text, View, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import {
   createBottomTabNavigator,
@@ -42,8 +42,13 @@ const TAB_META: Record<
 
 const Tab = createBottomTabNavigator<BottomTabParamList>();
 
-const KratosTabBar: React.FC<BottomTabBarProps> = ({ state, descriptors, navigation }) => {
+interface KratosTabBarProps extends BottomTabBarProps {
+  hidden?: boolean;
+}
+
+const KratosTabBar: React.FC<KratosTabBarProps> = ({ state, descriptors, navigation, hidden }) => {
   const insets = useSafeAreaInsets();
+  if (hidden) return null;
 
   return (
     <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
@@ -92,10 +97,11 @@ const KratosTabBar: React.FC<BottomTabBarProps> = ({ state, descriptors, navigat
 
 export const BottomTabNavigator: React.FC = () => {
   const { user, error, refresh } = useNavigationData();
+  const [isRecording, setIsRecording] = useState(false);
 
   return (
     <Tab.Navigator
-      tabBar={(props) => <KratosTabBar {...props} />}
+      tabBar={(props) => <KratosTabBar {...props} hidden={isRecording} />}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: theme.colors.background },
@@ -105,7 +111,11 @@ export const BottomTabNavigator: React.FC = () => {
       <Tab.Screen name="Home" options={{ title: 'Train', tabBarAccessibilityLabel: 'Train' }}>
         {() =>
           user ? (
-            <ProfileScreen user={user} onRefresh={refresh} />
+            <ProfileScreen
+              user={user}
+              onRefresh={refresh}
+              onWorkoutStateChange={setIsRecording}
+            />
           ) : (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={theme.colors.accent} />
