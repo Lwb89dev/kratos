@@ -249,7 +249,7 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       } else if (ev.action === 'lap' && isTrackingRef.current) {
         handleManualLap(true);
       } else if (ev.action === 'stop' && isTrackingRef.current) {
-        stopTracking();
+        stopTracking(true);
         Toast.show({
           type: 'info',
           text1: 'Finished from SpellboundOS',
@@ -404,7 +404,47 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     }
   };
 
-  const stopTracking = async () => {
+  const requestSafeStop = () => {
+    const activeLabel = getActivityConfig(selectedActivity).label;
+    setAlertConfig({
+      title: `Finish ${activeLabel}?`,
+      message:
+        'Save your workout encrypted on-device and review it before optionally publishing to Nostr.',
+      buttons: [
+        {
+          text: 'Save & Review (Nostr)',
+          style: 'default',
+          onPress: () => {
+            stopTracking(true);
+          },
+        },
+        { text: 'Keep Tracking', style: 'cancel' },
+        {
+          text: 'Discard Workout',
+          style: 'destructive',
+          onPress: () => {
+            discardTracking();
+          },
+        },
+      ],
+    });
+    setAlertVisible(true);
+  };
+
+  const discardTracking = async () => {
+    stopMetricsInterval();
+    try {
+      await simpleRunTracker.stopTracking();
+      setIsTracking(false);
+      setIsPaused(false);
+      setLiveRoute([]);
+      resetMetrics();
+    } catch {
+      setIsTracking(true);
+    }
+  };
+
+  const stopTracking = async (alwaysSave = false) => {
     stopMetricsInterval();
 
     try {
@@ -415,7 +455,8 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
 
       if (
         session &&
-        ((session.distance !== undefined && session.distance > MIN_WORKOUT_DISTANCE_METERS) ||
+        (alwaysSave ||
+          (session.distance !== undefined && session.distance > MIN_WORKOUT_DISTANCE_METERS) ||
           (session.routePoints && session.routePoints.length >= 2))
       ) {
         showWorkoutSummary(session as RunSession);
@@ -812,7 +853,8 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
             isPaused={isPaused}
             onPause={pauseTracking}
             onResume={resumeTracking}
-            onStop={stopTracking}
+            onRequestSafeStop={requestSafeStop}
+            onHoldFinishSave={() => stopTracking(true)}
             onLap={() => handleManualLap(false)}
           />
         )}
