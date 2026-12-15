@@ -1,13 +1,15 @@
 /**
  * Kratos2DMap - Lightweight pure-2D Slippy-Tile Map + Route Polyline + Roadstr Directional Cursor
  *
- * ZERO MapLibre, ZERO WebView, ZERO Google Maps / GMS:
- * - Pure Web Mercator 2D tile grid (256x256 dark-mode Carto/OSM raster tiles over an
- *   obsidian topographic fallback grid so it stays crisp even offline).
+ * ZERO MapLibre, ZERO WebView, ZERO Google Maps / GMS, ZERO API KEYS:
+ * - Pure Web Mercator 2D tile grid fetching standard OpenStreetMap tiles
+ *   (`tile.openstreetmap.org`) recolored on-device into an obsidian dark theme
+ *   using Roadstr's `invert + hue-rotate(180deg) + saturate(0.5) + brightness(0.82)`
+ *   ColorMatrix pipeline (never relies on CARTO's API-key-gated dark endpoint).
  * - SVG recorded route polyline in glowing Nostr Violet.
  * - Roadstr-inspired directional arrow cursor (ported from NativeMapCursorOverlayView.kt)
  *   with GPS accuracy halo ring.
- * - Dynamic metric/imperial 2D scale bar & optional zoom +/- controls.
+ * - Dynamic metric/imperial 2D scale bar, Offline Stealth Grid toggle & zoom +/- controls.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -41,17 +43,28 @@ import {
 } from '../../utils/routeGeometry';
 
 const TILE_SIZE = 256;
-// Dark OSM-derived raster tiles + automatic OpenStreetMap fallback if primary CDN fails
-const PRIMARY_TILE_URL = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
-const FALLBACK_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+// Pure OpenStreetMap raster tiles (zero API key required), recolored locally on-device
+// into a dark obsidian theme using Roadstr's ColorMatrix transform (CARTO's anonymous
+// dark endpoint now serves "API KEY REQUIRED" watermarks).
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILE_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (compatible; AOSP-MapClient)',
+  'User-Agent': 'KratosMap/AOSP',
   'Cache-Control': 'no-store, no-cache',
   Pragma: 'no-cache',
 };
 const MAX_RENDERED_TILES = 36;
 const MAX_TILE_NETWORK_ZOOM = 16;
 const MAP_STEALTH_PREF_KEY = '@kratos:map_stealth_offline';
+
+// Roadstr dark-map ColorMatrix recoloring: invert lightness -> hue-rotate(180deg) ->
+// saturate(0.5) -> brightness(0.82). Ordered for RN 0.76 Android FilterHelper.preConcat
+// (right-to-left application: invert runs first, brightness runs last).
+const DARK_OSM_TILE_FILTER = [
+  { brightness: 0.82 },
+  { saturate: 0.5 },
+  { hueRotate: '180deg' },
+  { invert: 1 },
+] as const;
 
 export interface CursorPosition {
   lat: number;
@@ -101,7 +114,6 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
 }) => {
   const [size, setSize] = useState({ width: 340, height });
   const [liveZoom, setLiveZoom] = useState(15);
-  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
   const [userStealthPref, setUserStealthPref] = useState(false);
 
   const isStealthActive = stealthOffline === true || (stealthOffline === undefined && userStealthPref);
@@ -182,21 +194,20 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
     const maxTy = Math.min(maxTileIdx - 1, Math.floor(bottomWorld / TILE_SIZE));
 
     const tiles: Array<{ key: string; uri: string; left: number; top: number }> = [];
-    const template = useFallbackTiles ? FALLBACK_TILE_URL : PRIMARY_TILE_URL;
     for (let tx = minTx; tx <= maxTx && tiles.length < MAX_RENDERED_TILES; tx++) {
       const wrappedTx = ((tx % maxTileIdx) + maxTileIdx) % maxTileIdx;
       for (let ty = minTy; ty <= maxTy && tiles.length < MAX_RENDERED_TILES; ty++) {
         const left = tx * TILE_SIZE - leftWorld;
         const top = ty * TILE_SIZE - topWorld;
-        const uri = template
+        const uri = OSM_TILE_URL
           .replace('{z}', String(z))
           .replace('{x}', String(wrappedTx))
           .replace('{y}', String(ty));
-        tiles.push({ key: `${useFallbackTiles ? 'osm' : 'carto'}_${z}_${tx}_${ty}`, uri, left, top });
+        tiles.push({ key: `osm_${z}_${tx}_${ty}`, uri, left, top });
       }
     }
     return { tiles, centerWorld, z };
-  }, [viewport, size.width, size.height, useFallbackTiles, isStealthActive]);
+  }, [viewport, size.width, size.height, isStealthActive]);
 
   // Project route points to screen SVG coords
   const projected = useMemo(() => {
@@ -290,34 +301,30 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
         ))}
       </Svg>
 
-      {/* Pure 2D Slippy Raster Tiles (disabled completely when Stealth Offline Grid is active) */}
+      {/* Pure 2D Slippy OpenStreetMap Tiles recolored on-device to obsidian dark (zero API keys) */}
       {viewport && !isStealthActive && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {tileLayer.tiles.map((t) => (
-            <Image
-              key={t.key}
-              source={{ uri: t.uri, headers: TILE_HEADERS, cache: 'reload' }}
-              onError={() => {
-                if (!useFallbackTiles) setUseFallbackTiles(true);
-              }}
-              style={[
-                styles.tile,
-                {
-                  left: t.left,
-                  top: t.top,
-                  opacity: useFallbackTiles ? 0.55 : 1,
-                },
-              ]}
-              resizeMode="cover"
-            />
-          ))}
-          {/* Subtle obsidian tint overlay so neon violet route pops cleanly */}
           <View
-            style={[
-              styles.tintOverlay,
-              useFallbackTiles && { backgroundColor: 'rgba(11, 8, 22, 0.52)' },
-            ]}
-          />
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { filter: DARK_OSM_TILE_FILTER as any }]}
+          >
+            {tileLayer.tiles.map((t) => (
+              <Image
+                key={t.key}
+                source={{ uri: t.uri, headers: TILE_HEADERS, cache: 'reload' }}
+                style={[
+                  styles.tile,
+                  {
+                    left: t.left,
+                    top: t.top,
+                  },
+                ]}
+                resizeMode="cover"
+              />
+            ))}
+          </View>
+          {/* Subtle obsidian-violet tint overlay so the neon violet route pops cleanly */}
+          <View style={styles.tintOverlay} />
         </View>
       )}
 
@@ -496,7 +503,7 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
             <Text style={styles.scaleLabel}>{scaleInfo.label}</Text>
           </View>
           <Text style={styles.attribution}>
-            {isStealthActive ? 'OFFLINE STEALTH GRID • 0 TILE REQUESTS' : '© OSM • CARTO'}
+            {isStealthActive ? 'OFFLINE STEALTH GRID • 0 TILE REQUESTS' : '© OpenStreetMap'}
           </Text>
         </View>
       )}

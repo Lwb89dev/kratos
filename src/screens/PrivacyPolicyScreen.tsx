@@ -55,7 +55,7 @@ export const PrivacyPolicyScreen: React.FC<{ navigation: any }> = ({
       title: '4. Zero Google & zero central servers',
       content: `Kratos has no backend server, no Google Play Services, no Firebase, no analytics, and no ads.
 
-The app talks directly to public Nostr relays and open map tile servers (OpenStreetMap / CARTO) for 2D map rendering.`,
+The app talks directly to public Nostr relays and OpenStreetMap raster tiles (recolored locally on-device into dark mode, or completely disabled in Offline Stealth Grid mode) for 2D map rendering.`,
     },
     {
       title: '5. SpellboundOS & SpellboundFit',
