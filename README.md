@@ -38,9 +38,9 @@
 - **0 Google Play Services (`com.google.android.gms`)** — hard-excluded in Gradle (`configurations.all`) and verified against `releaseRuntimeClasspath`.
 - **0 Firebase / FCM (`com.google.firebase`)** — all workout and social alerts use pure Android `NotificationCompat` channels.
 - **0 Health Connect & 0 MediaPipe** — removed completely along with all iOS / Apple HealthKit code.
-- **100% AOSP Hardware GNSS (`KratosLocationForegroundService` + Roadstr Cold-Start Engine)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER`) with non-blocking PSDS/XTRA + NTP time injection priming, API 31+ zero-batching `QUALITY_HIGH_ACCURACY` requests, parallel `getCurrentLocation` initial probes, multi-provider cached seeding, live `GnssStatus` satellite telemetry, and pre-workout GNSS warm-up with a 5-second stop grace window.
-- **Lightweight Pure-2D Map & Route Recorder (Zero MapLibre)** — slippy-tile dark raster 2D map with offline topographic grid fallback, WGS-84 Vincenty distance, Roadstr directional arrow cursor, live violet route polyline, post-workout elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
-- **Hardware-Backed Encrypted On-Device Vault (`KratosCryptoModule`)** — every workout and full GPS route track is stored locally encrypted at rest using **AndroidKeyStore AES-256-GCM** with random 12-byte nonces and key-bound AAD.
+- **100% AOSP Hardware GNSS (`KratosLocationForegroundService` + [Roadstr](https://github.com/roadstrapp/roadstr-app) Cold-Start Engine)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER`) with non-blocking PSDS/XTRA + NTP time injection priming, API 31+ zero-batching `QUALITY_HIGH_ACCURACY` requests, parallel `getCurrentLocation` initial probes, multi-provider cached seeding, live `GnssStatus` satellite telemetry, and pre-workout GNSS warm-up with a 5-second stop grace window.
+- **Lightweight Pure-2D Map & Route Recorder (Zero MapLibre)** — slippy-tile dark raster 2D map with automatic OpenStreetMap fallback and offline topographic grid backdrop, WGS-84 Vincenty distance, [Roadstr](https://github.com/roadstrapp/roadstr-app)-derived directional arrow cursor, live violet route polyline, post-workout elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+- **Hardware-Backed Encrypted On-Device Vault (`KratosCryptoModule`)** — every workout, crash-recovery checkpoint, per-account sign-out stash, and full GPS route track is stored locally encrypted at rest using **AndroidKeyStore AES-256-GCM** with random 12-byte nonces and key-bound AAD (adapted from Roadstr's encrypted storage architecture).
 
 ---
 
@@ -117,8 +117,17 @@ The built APK is output to `android/app/build/outputs/apk/release/app-release.ap
 
 ---
 
-## Upstream Attribution & License
+## Upstream Attribution & Credits
 
-Kratos is a fork of **[RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR)** by RUNSTR LLC (branched from `main` @ `e15543d7`), massively refactored to drop iOS and all Google/Firebase/Health Connect dependencies, introduce a pure-AOSP multi-sport tracking engine, integrate two-way SpellboundOS watch controls, and overhaul the visual design system.
+Kratos stands on the shoulders of two open-source, Nostr-native projects:
 
-Licensed under the **[MIT License](LICENSE)** — preserving the original RUNSTR LLC copyright notice alongside Kratos modifications.
+- **[RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR)** by RUNSTR LLC (MIT License, forked from `main` @ `e15543d7`) — original React Native fitness tracker architecture, NIP-101e (`kind: 1301`) workout sync, Nostr relay pooling, and NIP-55 Amber signing foundations. Refactored in Kratos to drop iOS and all Google/Firebase/Health Connect dependencies, introduce a 10-sport pure-AOSP engine, add two-way SpellboundOS watch controls, and rebuild the brand and UI.
+- **[Roadstr](https://github.com/roadstrapp/roadstr-app)** by Roadstr contributors (MIT License) — credited for the de-Googled Android tracking & security components ported and adapted into Kratos:
+  - **Cold-start AOSP GNSS acceleration** (`AndroidLocationManagerSource.kt` / `NativeRoadTestLocationController.kt` → `KratosLocationForegroundService.kt` & `KratosLocationModule.kt`): daemon-thread PSDS/XTRA + NTP time injection, API 31+ zero-batching `LocationRequest.QUALITY_HIGH_ACCURACY`, parallel `getCurrentLocation()` initial fix probe, multi-provider `isBetterCachedFix()` seeding, and the 5-second GNSS warm-up stop grace window.
+  - **WGS-84 Vincenty geodesic distance** (`NativeMapDistance.kt` → `src/utils/routeGeometry.ts`): ellipsoidal distance computation with Haversine antipodal fallback.
+  - **2D directional navigation cursor geometry** (`NativeMapCursorOverlayView.kt` → `src/components/map/Kratos2DMap.tsx`): arrowhead cursor path and GPS accuracy ring.
+  - **Hardware-backed AndroidKeyStore AES-256-GCM vault pattern** (`NativeRoadTestProtectedPreferences.kt` → `KratosCryptoModule.kt` & `EncryptedVaultService.ts`): versioned GCM envelope with random 12-byte nonces, 128-bit auth tags, and key-bound AAD.
+
+## License
+
+Licensed under the **[MIT License](LICENSE)** — preserving the copyright notices of RUNSTR LLC, Roadstr contributors, and Kratos (`Lwb89dev`).

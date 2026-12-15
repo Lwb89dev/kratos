@@ -15,6 +15,8 @@ import {
   KRATOS_ROUTE_MAP_KIND,
   type PublishableWorkout,
 } from '../../services/nostr/run1301';
+import { localToWorkout } from '../unifiedWorkoutMerge';
+import type { LocalWorkout } from '../../services/fitness/LocalWorkoutStorageService';
 
 const SAMPLE_ROUTE: RoutePoint[] = [
   { lat: 45.4642, lon: 9.19, alt: 120, ts: 1700000000000 },
@@ -152,5 +154,51 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
 
     const mapEvent = buildRouteMapEvent33301(workout, 'evt1301id', '2.0.0');
     expect(mapEvent).toBeNull();
+  });
+
+  test('localToWorkout preserves routePoints, elevationProfile, altitude and terrain for History', () => {
+    const local: LocalWorkout = {
+      id: 'local_route_1',
+      type: 'trail_running',
+      startTime: '2026-12-15T09:00:00Z',
+      endTime: '2026-12-15T09:45:00Z',
+      duration: 2700,
+      distance: 8100,
+      calories: 620,
+      pace: 333,
+      elevation: 380,
+      elevationLoss: 375,
+      altitudeMin: 120,
+      altitudeMax: 500,
+      altitudeAvg: 310,
+      elevationProfile: [120, 240, 500, 310, 125],
+      terrain: 'mountain',
+      routePoints: SAMPLE_ROUTE,
+      routeNostrEventId: 'evt33301abc',
+      source: 'gps_tracker',
+      createdAt: '2026-12-15T09:45:00Z',
+      syncedToNostr: true,
+      nostrEventId: 'evt1301abc',
+    };
+
+    const merged = localToWorkout(local, 'npub1tester');
+    expect(merged.routePoints).toHaveLength(SAMPLE_ROUTE.length);
+    expect(merged.elevationProfile).toEqual([120, 240, 500, 310, 125]);
+    expect(merged.altitudeMin).toBe(120);
+    expect(merged.altitudeMax).toBe(500);
+    expect(merged.terrain).toBe('mountain');
+    expect(merged.routeNostrEventId).toBe('evt33301abc');
+    expect(merged.pace).toBe(333);
+  });
+
+  test('computeFitViewport handles identical-coordinate routes safely', () => {
+    const stationary: RoutePoint[] = [
+      { lat: 45.4642, lon: 9.19, ts: 1700000000000 },
+      { lat: 45.4642, lon: 9.19, ts: 1700000010000 },
+    ];
+    const vp = computeFitViewport(stationary, 320, 200);
+    expect(vp.zoom).toBe(17);
+    expect(vp.centerLat).toBeCloseTo(45.4642, 5);
+    expect(vp.centerLon).toBeCloseTo(9.19, 5);
   });
 });

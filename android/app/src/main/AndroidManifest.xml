@@ -72,13 +72,6 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
       </intent-filter>
-      <!-- Receive SpellboundOS workout JSON bundles or kind 1301 drafts shared from SpellboundFit -->
-      <intent-filter>
-        <action android:name="android.intent.action.SEND"/>
-        <category android:name="android.intent.category.DEFAULT"/>
-        <data android:mimeType="application/json"/>
-        <data android:mimeType="text/plain"/>
-      </intent-filter>
     </activity>
 
     <!-- 100% AOSP LocationManager ForegroundService (zero Google Play Services) -->

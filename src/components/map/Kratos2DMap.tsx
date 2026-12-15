@@ -39,8 +39,13 @@ import {
 } from '../../utils/routeGeometry';
 
 const TILE_SIZE = 256;
-// Clean dark raster map tiles (zero Google, free OSM-derived CARTO Dark Matter)
-const TILE_URL_TEMPLATE = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+// Dark OSM-derived raster tiles + automatic OpenStreetMap fallback if primary CDN fails
+const PRIMARY_TILE_URL = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+const FALLBACK_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_HEADERS = {
+  'User-Agent': 'Kratos/2.0.0 (Android AOSP; +https://github.com/Lwb89dev/kratos)',
+};
+const MAX_RENDERED_TILES = 36;
 
 export interface CursorPosition {
   lat: number;
@@ -84,6 +89,7 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
 }) => {
   const [size, setSize] = useState({ width: 340, height });
   const [liveZoom, setLiveZoom] = useState(16);
+  const [useFallbackTiles, setUseFallbackTiles] = useState(false);
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height: h } = e.nativeEvent.layout;
@@ -133,20 +139,21 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
     const maxTy = Math.min(maxTileIdx - 1, Math.floor(bottomWorld / TILE_SIZE));
 
     const tiles: Array<{ key: string; uri: string; left: number; top: number }> = [];
-    for (let tx = minTx; tx <= maxTx; tx++) {
+    const template = useFallbackTiles ? FALLBACK_TILE_URL : PRIMARY_TILE_URL;
+    for (let tx = minTx; tx <= maxTx && tiles.length < MAX_RENDERED_TILES; tx++) {
       const wrappedTx = ((tx % maxTileIdx) + maxTileIdx) % maxTileIdx;
-      for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let ty = minTy; ty <= maxTy && tiles.length < MAX_RENDERED_TILES; ty++) {
         const left = tx * TILE_SIZE - leftWorld;
         const top = ty * TILE_SIZE - topWorld;
-        const uri = TILE_URL_TEMPLATE
+        const uri = template
           .replace('{z}', String(z))
           .replace('{x}', String(wrappedTx))
           .replace('{y}', String(ty));
-        tiles.push({ key: `${z}_${tx}_${ty}`, uri, left, top });
+        tiles.push({ key: `${useFallbackTiles ? 'osm' : 'carto'}_${z}_${tx}_${ty}`, uri, left, top });
       }
     }
     return { tiles, centerWorld, z };
-  }, [viewport, size.width, size.height]);
+  }, [viewport, size.width, size.height, useFallbackTiles]);
 
   // Project route points to screen SVG coords
   const projected = useMemo(() => {
@@ -246,19 +253,28 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
           {tileLayer.tiles.map((t) => (
             <Image
               key={t.key}
-              source={{ uri: t.uri }}
+              source={{ uri: t.uri, headers: TILE_HEADERS }}
+              onError={() => {
+                if (!useFallbackTiles) setUseFallbackTiles(true);
+              }}
               style={[
                 styles.tile,
                 {
                   left: t.left,
                   top: t.top,
+                  opacity: useFallbackTiles ? 0.55 : 1,
                 },
               ]}
               resizeMode="cover"
             />
           ))}
           {/* Subtle obsidian tint overlay so neon violet route pops cleanly */}
-          <View style={styles.tintOverlay} />
+          <View
+            style={[
+              styles.tintOverlay,
+              useFallbackTiles && { backgroundColor: 'rgba(11, 8, 22, 0.52)' },
+            ]}
+          />
         </View>
       )}
 

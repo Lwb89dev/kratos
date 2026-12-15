@@ -6,10 +6,12 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { encryptedVaultService } from '../native/EncryptedVaultService';
 import type { GPSPoint } from './SimpleRunTracker';
 import type { MovementActivityType } from '../../config/activities';
 
-const CHECKPOINT_KEY = '@runstr:workout_checkpoint';
+const LEGACY_CHECKPOINT_KEY = '@runstr:workout_checkpoint';
+const ENCRYPTED_CHECKPOINT_KEY = 'kratos_workout_checkpoint_v2';
 const CHECKPOINT_INTERVAL_MS = 30000; // Save checkpoint every 30 seconds
 
 export interface WorkoutCheckpoint {
@@ -59,8 +61,9 @@ export class WorkoutRecovery {
           timestamp: Date.now(),
         };
 
-        await AsyncStorage.setItem(CHECKPOINT_KEY, JSON.stringify(checkpoint));
-        console.log('[WorkoutRecovery] Checkpoint saved');
+        await encryptedVaultService.writeJson(ENCRYPTED_CHECKPOINT_KEY, checkpoint);
+        AsyncStorage.removeItem(LEGACY_CHECKPOINT_KEY).catch(() => {});
+        console.log('[WorkoutRecovery] Encrypted checkpoint saved');
       } catch (error) {
         console.error('[WorkoutRecovery] Failed to save checkpoint:', error);
       }
@@ -86,12 +89,15 @@ export class WorkoutRecovery {
    */
   async checkForRecoverableWorkout(): Promise<WorkoutCheckpoint | null> {
     try {
-      const checkpointStr = await AsyncStorage.getItem(CHECKPOINT_KEY);
-      if (!checkpointStr) {
-        return null;
+      let checkpoint = await encryptedVaultService.readJson<WorkoutCheckpoint>(
+        ENCRYPTED_CHECKPOINT_KEY
+      );
+      if (!checkpoint) {
+        const legacyStr = await AsyncStorage.getItem(LEGACY_CHECKPOINT_KEY);
+        if (!legacyStr) return null;
+        checkpoint = JSON.parse(legacyStr) as WorkoutCheckpoint;
+        await AsyncStorage.removeItem(LEGACY_CHECKPOINT_KEY).catch(() => {});
       }
-
-      const checkpoint: WorkoutCheckpoint = JSON.parse(checkpointStr);
 
       // Check if checkpoint is recent (< 1 hour old)
       const age = Date.now() - checkpoint.timestamp;
@@ -128,7 +134,8 @@ export class WorkoutRecovery {
    */
   async clearCheckpoint() {
     try {
-      await AsyncStorage.removeItem(CHECKPOINT_KEY);
+      await encryptedVaultService.deleteItem(ENCRYPTED_CHECKPOINT_KEY);
+      await AsyncStorage.removeItem(LEGACY_CHECKPOINT_KEY);
       console.log('[WorkoutRecovery] Checkpoint cleared');
     } catch (error) {
       console.error('[WorkoutRecovery] Error clearing checkpoint:', error);
@@ -141,7 +148,7 @@ export class WorkoutRecovery {
    */
   async saveFinalCheckpoint(
     sessionId: string,
-    activityType: 'running' | 'walking' | 'cycling',
+    activityType: MovementActivityType,
     startTime: number,
     distance: number,
     duration: number,
@@ -160,8 +167,8 @@ export class WorkoutRecovery {
         timestamp: Date.now(),
       };
 
-      await AsyncStorage.setItem(CHECKPOINT_KEY, JSON.stringify(checkpoint));
-      console.log('[WorkoutRecovery] Final checkpoint saved');
+      await encryptedVaultService.writeJson(ENCRYPTED_CHECKPOINT_KEY, checkpoint);
+      console.log('[WorkoutRecovery] Final encrypted checkpoint saved');
     } catch (error) {
       console.error(
         '[WorkoutRecovery] Failed to save final checkpoint:',

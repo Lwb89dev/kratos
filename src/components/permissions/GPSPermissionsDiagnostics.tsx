@@ -68,7 +68,7 @@ const getManufacturerBatteryGuide = (manufacturer: string): ManufacturerGuide =>
       badText: 'Autostart may be disabled',
       instructions:
         '1. Open Settings\n' +
-        '2. Apps → Manage apps → RUNSTR\n' +
+        '2. Apps → Manage apps → Kratos\n' +
         '3. Enable Autostart\n' +
         '4. Battery saver → No restrictions',
     };
@@ -80,7 +80,7 @@ const getManufacturerBatteryGuide = (manufacturer: string): ManufacturerGuide =>
       instructions:
         '1. Open Settings\n' +
         '2. Battery → App launch\n' +
-        '3. Find RUNSTR and set to "Manage manually"\n' +
+        '3. Find Kratos and set to "Manage manually"\n' +
         '4. Enable Auto-launch, Secondary launch, and Run in background',
     };
   }
@@ -91,8 +91,8 @@ const getManufacturerBatteryGuide = (manufacturer: string): ManufacturerGuide =>
       instructions:
         '1. Open Settings\n' +
         '2. Battery → Battery optimization\n' +
-        '3. Find RUNSTR and select "Don\'t optimize"\n' +
-        '4. Also check: Settings → Apps → RUNSTR → Battery → Allow background activity',
+        '3. Find Kratos and select "Don\'t optimize"\n' +
+        '4. Also check: Settings → Apps → Kratos → Battery → Allow background activity',
     };
   }
   if (mfr.includes('vivo')) {
@@ -102,8 +102,8 @@ const getManufacturerBatteryGuide = (manufacturer: string): ManufacturerGuide =>
       instructions:
         '1. Open Settings\n' +
         '2. Battery → High power consumption\n' +
-        '3. Enable RUNSTR\n' +
-        '4. Also check: Settings → Apps → Autostart → Enable RUNSTR',
+        '3. Enable Kratos\n' +
+        '4. Also check: Settings → Apps → Autostart → Enable Kratos',
     };
   }
   // Default for other manufacturers
@@ -112,7 +112,7 @@ const getManufacturerBatteryGuide = (manufacturer: string): ManufacturerGuide =>
     badText: 'May be restricted',
     instructions:
       '1. Open Settings\n' +
-      '2. Apps → RUNSTR\n' +
+      '2. Apps → Kratos\n' +
       '3. Battery → Unrestricted\n' +
       '4. Also check background activity is enabled',
   };
@@ -445,7 +445,7 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
       'Notifications are needed to show the tracking indicator in your status bar.\n\n' +
         '1. Tap "Open Settings"\n' +
         '2. Tap "Notifications"\n' +
-        '3. Enable notifications for RUNSTR',
+        '3. Enable notifications for Kratos',
       [
         { text: 'Cancel', style: 'cancel' },
         {

@@ -17,7 +17,7 @@ import { theme } from '../../../styles/theme';
 import type { LocalWorkout } from '../../../services/fitness/LocalWorkoutStorageService';
 import type { Workout } from '../../../types/workout';
 import { useUnitPreference } from '../../../hooks/useUnitPreference';
-import { getActivityConfig } from '../../../config/activities';
+import { formatSpeedValue, getActivityConfig } from '../../../config/activities';
 import { Kratos2DMap } from '../../map/Kratos2DMap';
 import { ElevationProfileChart } from '../../map/ElevationProfileChart';
 import { TERRAIN_CATALOG } from '../../../utils/routeGeometry';
@@ -63,7 +63,7 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
   workout,
   onClose,
 }) => {
-  const { isMetric, paceLabel } = useUnitPreference();
+  const { isMetric, paceLabel, speedLabel } = useUnitPreference();
 
   if (!workout) return null;
 
@@ -78,9 +78,10 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
       : `${(meters * 0.000621371).toFixed(2)} mi`;
   };
 
-  // Pace is stored as seconds per km
-  const formatPace = (secondsPerKm?: number): string => {
-    if (!secondsPerKm) return '--';
+  // Pace is stored as seconds per km (defensively normalize legacy minutes/km < 60)
+  const formatPace = (rawPace?: number): string => {
+    if (!rawPace || rawPace <= 0) return '--';
+    const secondsPerKm = rawPace < 60 ? rawPace * 60 : rawPace;
     const paceSeconds = isMetric ? secondsPerKm : secondsPerKm * 1.60934;
     const mins = Math.floor(paceSeconds / 60);
     const secs = Math.floor(paceSeconds % 60);
@@ -182,19 +183,43 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
                 </Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>Avg Pace</Text>
-                <Text style={styles.statValue}>{formatPace(workout.pace)}</Text>
+                <Text style={styles.statLabel}>
+                  {activityConfig.primaryMetric === 'speed' ? 'Avg Speed' : 'Avg Pace'}
+                </Text>
+                <Text style={styles.statValue}>
+                  {activityConfig.primaryMetric === 'speed' && run.speed
+                    ? `${formatSpeedValue(run.speed, isMetric ? 'metric' : 'imperial')} ${speedLabel}`
+                    : formatPace(workout.pace)}
+                </Text>
               </View>
             </View>
 
-            {!!run.elevation && (
+            {(!!run.elevation || !!run.elevationLoss || !!run.calories) && (
               <View style={styles.statsRow}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>Elevation Gain</Text>
-                  <Text style={styles.statValue}>
-                    {formatElevation(run.elevation)}
-                  </Text>
-                </View>
+                {!!run.elevation && (
+                  <View style={styles.statBox}>
+                    <Text style={styles.statLabel}>Elev D+</Text>
+                    <Text style={styles.statValue}>
+                      +{formatElevation(run.elevation)}
+                    </Text>
+                  </View>
+                )}
+                {!!run.elevationLoss && (
+                  <View style={styles.statBox}>
+                    <Text style={styles.statLabel}>Elev D-</Text>
+                    <Text style={styles.statValue}>
+                      -{formatElevation(run.elevationLoss)}
+                    </Text>
+                  </View>
+                )}
+                {!!run.calories && (
+                  <View style={styles.statBox}>
+                    <Text style={styles.statLabel}>Calories</Text>
+                    <Text style={styles.statValue}>
+                      {Math.round(run.calories)} kcal
+                    </Text>
+                  </View>
+                )}
               </View>
             )}
 

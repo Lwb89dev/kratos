@@ -31,63 +31,51 @@ const PolicySection: React.FC<PolicySectionProps> = ({ title, content }) => (
 export const PrivacyPolicyScreen: React.FC<{ navigation: any }> = ({
   navigation,
 }) => {
-  const lastUpdated = 'November 2026';
+  const lastUpdated = 'December 2026';
   const version = '2.0';
 
   const policySections = [
     {
-      title: '1. What stays on your phone',
-      content: `• Your runs: every run is saved on this phone first.
+      title: '1. Encrypted on-device vault',
+      content: `• Your workouts & GPS routes: every session and recorded route is stored locally encrypted at rest via AndroidKeyStore AES-256-GCM before anything is ever shared.
 
-• Your nsec: your Nostr private key is kept in the phone's secure storage. RUNSTR never sends it anywhere.
+• Your nsec: if you generate or import a local key, it stays in Android hardware-backed secure storage. External signers (Amber NIP-55) keep your key completely outside Kratos.
 
-• Settings: your preferences stay on this phone.`,
+• Settings: your preferences stay strictly on this phone.`,
     },
     {
-      title: '2. What is public',
-      content: `• Published runs: when a run is published, it becomes a public Nostr workout note (kind 1301). Anyone can read it, and other Nostr apps can show it.
+      title: '2. What is public (opt-in)',
+      content: `• Published workouts: when you choose to publish a workout, it becomes a public Nostr NIP-101e note (kind 1301) with distance, time, pace/speed, elevation, terrain, and calories.
 
-• Your profile: your Nostr name and picture are public, like on any Nostr app.
+• Optional Route Map (kind 33301): you control the "Include Route Map on Nostr" switch on every workout summary. Turn it OFF to strip all GPS coordinates and publish stats only.
 
-• Turning it off: Settings > Nostr > Publish runs to Nostr. Runs then stay on this phone until you publish them yourself.
+• Deleting: once published to public Nostr relays, events may be retained by relays and cannot be reliably removed.`,
+    },
+    {
+      title: '3. Encrypted Nostr backup',
+      content: `Optional backup encrypts your workout history to your own Nostr key (NIP-44) so only your key can decrypt and restore it on a new phone.`,
+    },
+    {
+      title: '4. Zero Google & zero central servers',
+      content: `Kratos has no backend server, no Google Play Services, no Firebase, no analytics, and no ads.
 
-• Deleting: a published note is copied by relays and cannot be reliably removed once it is out.`,
+The app talks directly to public Nostr relays and open map tile servers (OpenStreetMap / CARTO) for 2D map rendering.`,
     },
     {
-      title: '3. Encrypted backup',
-      content: `RUNSTR keeps a backup of your runs on Nostr relays. It is encrypted to your own key, so only someone with your nsec can read it. It lets you restore your runs on a new phone.`,
+      title: '5. SpellboundOS & SpellboundFit',
+      content: `Kratos exchanges workout controls and summaries locally through standard Android notifications and offline-first JSON imports. Nothing imported from your watch is published to Nostr without your explicit action.`,
     },
     {
-      title: '4. No RUNSTR server',
-      content: `RUNSTR has no server and no account database. There are no analytics, ads, or tracking.
-
-The app connects only to public Nostr relays (relay.damus.io, nos.lol, relay.primal.net) to publish runs, read your profile, and store the backup.`,
+      title: '6. Location & AOSP GNSS',
+      content: `Kratos reads hardware GPS directly via Android AOSP LocationManager while preparing or tracking a workout. Recorded routes stay encrypted in your local vault unless you explicitly opt in to share the route map on Nostr.`,
     },
     {
-      title: '5. Apple Health and Health Connect',
-      content: `With your permission, RUNSTR reads workouts from Apple Health (iOS) or Health Connect (Android) and saves them on this phone. Nothing from them is published unless you publish the run.`,
+      title: '7. Deleting your account',
+      content: `Settings > Delete Account removes your nsec and wipes this account's encrypted local workout vault from this phone. Events already published to Nostr stay on relays.`,
     },
     {
-      title: '6. Location',
-      content: `RUNSTR uses GPS only while you are tracking a run, to measure distance and pace. The route stays on this phone. Published runs include distance, time, pace, splits, and elevation, but not the GPS route.`,
-    },
-    {
-      title: '7. AI agents',
-      content: `Sharing runs with an AI agent copies your npub, your public Nostr ID. The agent can read only the runs you have published. Your nsec is never part of this.`,
-    },
-    {
-      title: '8. Deleting your account',
-      content: `Settings > Delete Account removes your nsec and all RUNSTR data from this phone. Runs already published to Nostr stay public.`,
-    },
-    {
-      title: '9. Children',
-      content: `RUNSTR is meant for people 13 and older.`,
-    },
-    {
-      title: '10. Changes and contact',
-      content: `Changes to this policy are listed with a new version and date above.
-
-RUNSTR is open source. Questions and issues: github.com/RUNSTR-LLC/RUNSTR`,
+      title: '8. Open source & contact',
+      content: `Kratos is open source under the MIT License (forked from RUNSTR, incorporating AOSP GNSS & crypto patterns from Roadstr). Source & issues: github.com/Lwb89dev/kratos`,
     },
   ];
 
@@ -107,13 +95,13 @@ RUNSTR is open source. Questions and issues: github.com/RUNSTR-LLC/RUNSTR`,
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Header Info */}
         <Card style={styles.headerCard}>
-          <Text style={styles.headerCardTitle}>RUNSTR Privacy Policy</Text>
+          <Text style={styles.headerCardTitle}>Kratos Privacy Policy</Text>
           <Text style={styles.headerCardSubtitle}>
             Version {version} • Last Updated: {lastUpdated}
           </Text>
           <Text style={styles.headerCardText}>
-            This explains what RUNSTR keeps on your phone, what it publishes to
-            Nostr, and what it never collects.
+            This explains what Kratos encrypts locally on your phone, what you
+            can opt in to publish to Nostr, and what it never collects.
           </Text>
         </Card>
 

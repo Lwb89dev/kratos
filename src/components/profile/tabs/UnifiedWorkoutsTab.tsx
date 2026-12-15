@@ -204,7 +204,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     const publishable: PublishableWorkout = {
       ...(workout as any),
       userId: npub || 'unknown',
-      sourceApp: (workout as any).sourceApp || 'RUNSTR',
+      sourceApp: (workout as any).sourceApp || 'Kratos',
       canSyncToNostr: true,
     };
     const result = await publishRun(publishable);

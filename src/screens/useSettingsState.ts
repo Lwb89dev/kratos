@@ -13,6 +13,10 @@ import { useNavigation } from '@react-navigation/native';
 import * as SecureStore from 'expo-secure-store';
 import * as Clipboard from 'expo-clipboard';
 import RNRestart from 'react-native-restart';
+import { encryptedVaultService } from '../services/native/EncryptedVaultService';
+import LocalWorkoutStorageService, {
+  ENCRYPTED_WORKOUTS_VAULT_KEY,
+} from '../services/fitness/LocalWorkoutStorageService';
 import { AuthService } from '../services/auth/authService';
 import Toast from 'react-native-toast-message';
 import { useUnitPreference } from '../hooks/useUnitPreference';
@@ -293,8 +297,12 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
                   hideAlert();
                   try {
                     await SecureNsecStorage.clearNsec();
-                    // Wipe this account; runs other accounts left on this
-                    // phone at sign-out (local_workouts:<pubkey>) stay theirs
+                    // Wipe this account's encrypted workout vault & checkpoint (other accounts'
+                    // stashes stay isolated in their own encrypted vault files).
+                    await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY).catch(() => {});
+                    await encryptedVaultService.deleteItem('kratos_workout_checkpoint_v2').catch(() => {});
+                    LocalWorkoutStorageService.resetCache();
+                    // Wipe this account's preferences; legacy stashes of other accounts stay untouched
                     const keys = await AsyncStorage.getAllKeys();
                     await AsyncStorage.multiRemove(
                       keys.filter((k) => !k.startsWith('local_workouts:'))
@@ -333,13 +341,13 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
 
   const handleBackupPassword = () => {
     if (!userNsec) {
-      showAlert('No nsec on this device', 'You signed in with an external signer, so your key is not stored in RUNSTR.', [{ text: 'OK' }]);
+      showAlert('No nsec on this device', 'You signed in with an external signer, so your key is not stored in Kratos.', [{ text: 'OK' }]);
       return;
     }
 
     showAlert('Back Up Your nsec',
       'Your nsec is the private key to your Nostr account.\n\n' +
-        '• It is only stored on this phone - RUNSTR keeps no copy\n' +
+        '• It is only stored on this phone - Kratos keeps no copy\n' +
         '• If you lose it, you lose access to this account\n' +
         '• Anyone who has it can post as you - never share it\n\n' +
         'Copy your nsec now?',

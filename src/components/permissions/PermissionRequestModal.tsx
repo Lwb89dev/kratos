@@ -168,7 +168,7 @@ export const PermissionRequestModal: React.FC<PermissionRequestModalProps> = ({
             />
             <Text style={styles.title}>PERMISSIONS REQUIRED</Text>
             <Text style={styles.subtitle}>
-              RUNSTR needs these permissions to track your workouts accurately,
+              Kratos needs these permissions to track your workouts accurately,
               even when using other apps like music players.
             </Text>
           </View>

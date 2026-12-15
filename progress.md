@@ -2,6 +2,7 @@
 
 **Identità:** `Kratos` (`dev.spellboundfit.kratos`, v2.0.0)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
+**Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
 **Ultimo aggiornamento:** 2026-12-15
 
 ---
@@ -70,22 +71,26 @@
 
 ---
 
-## 4. Prossimi passi consigliati (sul tuo host con rete / Android SDK)
+## 4. Integrazioni da Roadstr, Mappa Pure-2D, Vault Criptato & Pubblicazione Nostr Privacy-First — COMPLETATO
 
-1. Crea il branch del fork e verifica `git status`:
-   ```bash
-   git checkout -b kratos/main
-   ```
-2. Aggiorna le dipendenze JS (`package-lock.json`) dopo la rimozione dei pacchetti GMS/iOS:
-   ```bash
-   npm install
-   npm run typecheck
-   npm test
-   ```
-3. Compila l'APK Android e verifica il grafo dipendenze Gradle (0 artefatti `com.google.android.gms` / `com.google.firebase`):
-   ```bash
-   cd android
-   ./gradlew app:dependencies --configuration releaseRuntimeClasspath | grep -E "gms|firebase" || echo "ZERO GMS/FIREBASE"
-   ./gradlew assembleDebug
-   ```
-4. (Opzionale su repo `SpellboundFit`) Aggiungere un `PackageRuleAdapter` per `dev.spellboundfit.kratos` in `NostrClientRegistry.java` così anche le notifiche Nostr di Kratos mostrano il badge "Kratos" su SpellboundOS con animazioni SpellboundFx.
+- [x] **Start a freddo GNSS AOSP (portato da [Roadstr](https://github.com/roadstrapp/roadstr-app): `AndroidLocationManagerSource.kt` / `NativeRoadTestLocationController.kt`)**
+  - `KratosGnssAssistance` in `KratosLocationForegroundService.kt`: iniezione asincrona PSDS/XTRA e tempo NTP su thread daemon con cooldown, `LocationRequest.QUALITY_HIGH_ACCURACY` a latenza zero (API 31+) e probe parallelo `getCurrentLocation` (API 30+).
+  - `KratosLocationModule.kt`: `startWarmup()` / `stopWarmup()` con grace period di 5s, seeding multi-provider `isBetterCachedFix()`, stato satelliti in tempo reale (`GnssStatus.Callback`).
+- [x] **Mappa Pure-2D senza MapLibre & Misuratore Distanza (portati da Roadstr: `NativeMapDistance.kt`, `NativeMapCursorOverlayView.kt`)**
+  - `src/utils/routeGeometry.ts`: distanza geodesica WGS-84 Vincenty, proiezione Web Mercator, semplificazione RDP, encoding polyline & geohash, statistiche altimetriche e inferenza terreno (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+  - `src/components/map/Kratos2DMap.tsx` + `ElevationProfileChart.tsx`: tile raster 2D dark con fallback automatico OSM e griglia topografica offline, polyline viola Nostr, cursore direzionale di Roadstr, barra scala dinamica e controlli zoom `+/-`.
+- [x] **Vault Criptato su Dispositivo (adattato da Roadstr: `NativeRoadTestProtectedPreferences.kt`)**
+  - `KratosCryptoModule.kt` + `EncryptedVaultService.ts`: cifratura hardware-backed **AndroidKeyStore AES-256-GCM** (nonce casuale 12 byte, tag 128-bit, AAD legato alla chiave, I/O atomico thread-safe) applicata a cronologia allenamenti, tracce GPS, checkpoint di crash recovery (`WorkoutRecovery.ts`) e stash per-account al sign-out (`accountRunStash.ts`).
+- [x] **Pubblicazione Nostr Opt-In (`kind: 1301` + `kind: 33301`)**
+  - Toggle esplicito **"Include Route Map on Nostr"** in `WorkoutSummaryModal.tsx`: se attivo pubblica `kind: 1301` con `polyline`/`g`/`bounds` + evento mappa `kind: 33301` (GeoJSON `Feature(LineString)`); se disattivo rimuove ogni coordinata e pubblica solo distanza e statistiche.
+- [x] **Audit di debug & verifica su dispositivo**
+  - Risolti bug di propagazione rotta in Cronologia (`localToWorkout`), unità del passo (`WorkoutSummaryModal`, `WorkoutDetailModal`, `saveSpellboundWorkout`), persistenza terreno modificato, protezione dimensione backup NIP-44 (`BackupService`), sincronizzazione I/O vault e isolamento cifrato per sign-out / delete account.
+
+---
+
+## 5. Verifica & Build (Completati)
+
+- `npx tsc --noEmit`: 0 errori.
+- Jest suite Kratos (`routeGeometry`, `activities`, `kratosMultiSport1301`, `DistanceFreezeTest`): tutti verdi.
+- Verifica dipendenze Gradle (`releaseRuntimeClasspath`): **0** artefatti `com.google.android.gms` / `com.google.firebase`.
+- APK release standalone (`arm64-v8a`) compilato e testato su dispositivo fisico via ADB.

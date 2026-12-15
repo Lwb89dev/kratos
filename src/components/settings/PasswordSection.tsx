@@ -41,7 +41,7 @@ export const PasswordSection: React.FC<PasswordSectionProps> = ({
           subtitle={
             userNsec
               ? 'Your private key. Keep it safe, never share it'
-              : 'Held by your signer, not stored in RUNSTR'
+              : 'Held by your signer, not stored in Kratos'
           }
           onPress={onBackupPassword}
           rightElement={icon('lock-closed')}

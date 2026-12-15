@@ -43,6 +43,7 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
     private const val MAX_PLAINTEXT_BYTES = 16 * 1024 * 1024 // 16 MB per vault file
     private val KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     private val KEYSTORE_LOCK = Any()
+    private val VAULT_IO_LOCK = Any()
   }
 
   override fun getName(): String = MODULE_NAME
@@ -157,12 +158,18 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
   fun writeVaultItem(key: String, plaintext: String, promise: Promise) {
     try {
       val encrypted = encryptString(key, plaintext)
-      val file = safeFileFor(key)
-      val tmp = File(file.parentFile, "${file.name}.tmp")
-      tmp.writeText(encrypted, Charsets.UTF_8)
-      if (!tmp.renameTo(file)) {
-        file.writeText(encrypted, Charsets.UTF_8)
-        tmp.delete()
+      synchronized(VAULT_IO_LOCK) {
+        val file = safeFileFor(key)
+        val tmp = File(file.parentFile, "${file.name}.${System.nanoTime()}.tmp")
+        try {
+          tmp.writeText(encrypted, Charsets.UTF_8)
+          if (!tmp.renameTo(file)) {
+            file.writeText(encrypted, Charsets.UTF_8)
+            tmp.delete()
+          }
+        } finally {
+          if (tmp.exists()) tmp.delete()
+        }
       }
       promise.resolve(true)
     } catch (e: Exception) {
@@ -173,12 +180,15 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun readVaultItem(key: String, promise: Promise) {
     try {
-      val file = safeFileFor(key)
-      if (!file.exists()) {
+      val stored = synchronized(VAULT_IO_LOCK) {
+        val file = safeFileFor(key)
+        if (!file.exists()) return@synchronized null
+        file.readText(Charsets.UTF_8)
+      }
+      if (stored == null) {
         promise.resolve(null)
         return
       }
-      val stored = file.readText(Charsets.UTF_8)
       promise.resolve(decryptString(key, stored))
     } catch (e: Exception) {
       promise.reject("E_VAULT_READ", e.message, e)
@@ -188,8 +198,10 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun deleteVaultItem(key: String, promise: Promise) {
     try {
-      val file = safeFileFor(key)
-      if (file.exists()) file.delete()
+      synchronized(VAULT_IO_LOCK) {
+        val file = safeFileFor(key)
+        if (file.exists()) file.delete()
+      }
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("E_VAULT_DELETE", e.message, e)

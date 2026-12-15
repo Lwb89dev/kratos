@@ -239,9 +239,13 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     activityConfig.primaryMetric === 'speed' && workout.speed !== undefined
       ? `${formatSpeedValue(workout.speed, isMetric ? 'metric' : 'imperial')} ${speedLabel}`
       : workout.pace !== undefined
-      ? `${activityMetricsService.formatPace(
-          isMetric ? workout.pace * 60 : workout.pace * 60 * 1.60934
-        )} ${paceLabel}`
+      ? (() => {
+          // Canonical stored pace is seconds/km; guard legacy minutes/km (< 60)
+          const secPerKm = workout.pace < 60 ? workout.pace * 60 : workout.pace;
+          return `${activityMetricsService.formatPace(
+            isMetric ? secPerKm : secPerKm * 1.60934
+          )} ${paceLabel}`;
+        })()
       : '--';
 
   return (
@@ -361,7 +365,15 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                       <TouchableOpacity
                         key={item.id}
                         style={[styles.terrainChip, active && styles.terrainChipActive]}
-                        onPress={() => setTerrain(item.id)}
+                        onPress={() => {
+                          setTerrain(item.id);
+                          if (workout.localWorkoutId) {
+                            LocalWorkoutStorageService.updateWorkoutFields(
+                              workout.localWorkoutId,
+                              { terrain: item.id }
+                            ).catch(() => {});
+                          }
+                        }}
                         activeOpacity={0.8}
                       >
                         <Text

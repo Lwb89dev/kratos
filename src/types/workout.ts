@@ -90,6 +90,20 @@ export interface Workout {
   }>;
   elevation?: number; // meters (elevation gain D+)
   elevationLoss?: number; // meters (elevation loss D-)
+  altitudeMin?: number; // meters ASL
+  altitudeMax?: number; // meters ASL
+  altitudeAvg?: number; // meters ASL
+  elevationProfile?: number[]; // downsampled altitude sparkline
+  terrain?: 'flat' | 'rolling' | 'hilly' | 'mountain' | 'trail' | 'paved';
+  routePoints?: Array<{
+    lat: number;
+    lon: number;
+    alt?: number;
+    ts: number;
+    spd?: number;
+    acc?: number;
+  }>;
+  routeNostrEventId?: string; // optional kind 33301 route map event id
   speed?: number; // avg km/h
   maxSpeed?: number; // max km/h
   raceDistance?: string; // Race preset (e.g., '5k', '10k', 'half', 'marathon')

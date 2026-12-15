@@ -32,7 +32,7 @@ export const SupportLegalSection: React.FC<SupportLegalSectionProps> = ({
           />
           <SettingItem
             title="Privacy Policy"
-            subtitle="What RUNSTR stores and publishes"
+            subtitle="What Kratos stores and publishes"
             onPress={onPrivacyPolicy}
           />
         </Card>

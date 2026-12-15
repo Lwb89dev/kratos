@@ -1,21 +1,26 @@
 /**
- * Keeps each account's runs on the phone across sign-out.
+ * Keeps each account's encrypted workouts on the phone across sign-out.
  *
- * Sign-out moves `local_workouts` to `local_workouts:<hex pubkey>` so the
- * next person to sign in starts with an empty history; signing back in with
- * the same key brings the runs back. The once-per-install restore flag and
- * the 1301 backfill throttle are per-account state too, so they are reset on
- * sign-out — both jobs are additive and dedup, so re-running them is safe.
+ * Sign-out moves the active encrypted vault (`kratos_local_workouts_v2`) into
+ * a per-account encrypted vault (`kratos_stash_<hex pubkey>`) via
+ * AndroidKeyStore AES-256-GCM so the next person to sign in starts clean
+ * without ever writing GPS tracks in plaintext. Signing back in with the same
+ * key decrypts and restores the stashed workouts (and migrates any legacy
+ * plaintext `local_workouts:<hex pubkey>` stash if present).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  ENCRYPTED_WORKOUTS_VAULT_KEY,
   LocalWorkoutStorageService,
   type LocalWorkout,
 } from './LocalWorkoutStorageService';
+import { encryptedVaultService } from '../native/EncryptedVaultService';
 
-const WORKOUTS_KEY = 'local_workouts';
-const stashKey = (hexPubkey: string) => `${WORKOUTS_KEY}:${hexPubkey}`;
+const LEGACY_WORKOUTS_KEY = 'local_workouts';
+const legacyStashKey = (hexPubkey: string) => `${LEGACY_WORKOUTS_KEY}:${hexPubkey}`;
+const vaultStashKey = (hexPubkey: string) =>
+  `kratos_stash_${hexPubkey.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)}`;
 
 export const PER_ACCOUNT_FLAGS = [
   '@runstr:auto_restore_done',
@@ -24,7 +29,7 @@ export const PER_ACCOUNT_FLAGS = [
   'nostr_workout_import_stats',
 ];
 
-const parse = (raw: string | null): LocalWorkout[] | null => {
+const parseLegacy = (raw: string | null): LocalWorkout[] | null => {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
@@ -37,18 +42,27 @@ const parse = (raw: string | null): LocalWorkout[] | null => {
 /** Call before the keys are cleared. Never throws. */
 export async function stashRunsForSignOut(hexPubkey: string | null): Promise<void> {
   try {
-    const current = await AsyncStorage.getItem(WORKOUTS_KEY);
-    if (hexPubkey && current) {
-      // Merge into an existing stash in case a claim never ran
-      const stashed = parse(await AsyncStorage.getItem(stashKey(hexPubkey))) ?? [];
-      const runs = parse(current);
-      if (runs === null) return; // unreadable: leave it in place, don't lose it
-      const ids = new Set(runs.map((w) => w.id));
-      const merged = [...runs, ...stashed.filter((w) => !ids.has(w.id))];
-      await AsyncStorage.setItem(stashKey(hexPubkey), JSON.stringify(merged));
+    let current = await encryptedVaultService.readJson<LocalWorkout[]>(
+      ENCRYPTED_WORKOUTS_VAULT_KEY
+    );
+    // Also pick up any unmigrated legacy plaintext copy
+    if (current === null) {
+      const legacy = parseLegacy(await AsyncStorage.getItem(LEGACY_WORKOUTS_KEY));
+      if (legacy === null) return; // unreadable: leave it in place, don't lose it
+      current = legacy;
     }
-    if (hexPubkey || !current) {
-      await AsyncStorage.multiRemove([WORKOUTS_KEY, ...PER_ACCOUNT_FLAGS]);
+
+    if (hexPubkey && current.length > 0) {
+      const key = vaultStashKey(hexPubkey);
+      const existingStash = (await encryptedVaultService.readJson<LocalWorkout[]>(key)) ?? [];
+      const ids = new Set(current.map((w) => w.id));
+      const merged = [...current, ...existingStash.filter((w) => !ids.has(w.id))];
+      await encryptedVaultService.writeJson(key, merged);
+    }
+
+    if (hexPubkey || current.length === 0) {
+      await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY);
+      await AsyncStorage.multiRemove([LEGACY_WORKOUTS_KEY, ...PER_ACCOUNT_FLAGS]);
     }
   } catch (error) {
     console.warn('[accountRunStash] stash failed:', error);
@@ -61,14 +75,32 @@ export async function stashRunsForSignOut(hexPubkey: string | null): Promise<voi
 export async function claimStashedRuns(hexPubkey: string | null): Promise<void> {
   if (!hexPubkey) return;
   try {
-    const stashed = parse(await AsyncStorage.getItem(stashKey(hexPubkey)));
-    if (!stashed || stashed.length === 0) return;
-    const current = parse(await AsyncStorage.getItem(WORKOUTS_KEY));
-    if (current === null) return; // don't overwrite unreadable history
+    const key = vaultStashKey(hexPubkey);
+    const vaultStashed = (await encryptedVaultService.readJson<LocalWorkout[]>(key)) ?? [];
+    const legacyRaw = await AsyncStorage.getItem(legacyStashKey(hexPubkey));
+    const legacyStashed = parseLegacy(legacyRaw) ?? [];
+
+    if (vaultStashed.length === 0 && legacyStashed.length === 0) return;
+
+    const current =
+      (await encryptedVaultService.readJson<LocalWorkout[]>(ENCRYPTED_WORKOUTS_VAULT_KEY)) ?? [];
     const ids = new Set(current.map((w) => w.id));
-    const merged = [...current, ...stashed.filter((w) => !ids.has(w.id))];
-    await AsyncStorage.setItem(WORKOUTS_KEY, JSON.stringify(merged));
-    await AsyncStorage.removeItem(stashKey(hexPubkey));
+    const combinedStashed = [...vaultStashed, ...legacyStashed];
+    const merged = [...current];
+    for (const w of combinedStashed) {
+      if (!ids.has(w.id)) {
+        ids.add(w.id);
+        merged.push(w);
+      }
+    }
+
+    await encryptedVaultService.writeJson(ENCRYPTED_WORKOUTS_VAULT_KEY, merged);
+    if (vaultStashed.length > 0) {
+      await encryptedVaultService.deleteItem(key);
+    }
+    if (legacyRaw) {
+      await AsyncStorage.removeItem(legacyStashKey(hexPubkey));
+    }
     LocalWorkoutStorageService.getInstance().resetCache();
   } catch (error) {
     console.warn('[accountRunStash] claim failed:', error);

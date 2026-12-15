@@ -423,10 +423,11 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       session.distance,
       session.duration
     );
-    const pace = activityMetricsService.calculatePace(
-      session.distance,
-      session.duration
-    );
+    // Canonical stored pace is always seconds per km (unit-independent)
+    const pace =
+      session.distance > 0 && session.duration > 0
+        ? session.duration / (session.distance / 1000)
+        : undefined;
     const terrain =
       session.terrain ?? inferTerrain(activityType, session.distance, session.elevationGain || 0);
 

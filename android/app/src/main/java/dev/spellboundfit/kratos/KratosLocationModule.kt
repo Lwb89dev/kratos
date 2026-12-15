@@ -369,6 +369,10 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     }
     gnssStatusCallback = null
     warmupActive = false
+    latestWarmupFix = null
+    latestWarmupCached = true
+    satellitesInView = 0
+    satellitesUsed = 0
   }
 
   @ReactMethod

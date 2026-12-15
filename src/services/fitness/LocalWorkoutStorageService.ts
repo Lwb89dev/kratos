@@ -59,7 +59,7 @@ export interface LocalWorkout {
   terrain?: TerrainType; // flat | rolling | hilly | mountain | trail | paved
   routePoints?: RoutePoint[]; // full recorded GPS track (encrypted at rest via AndroidKeyStore AES-256-GCM)
   routeNostrEventId?: string; // optional kind 33301 map event id when user opts in to publish route
-  pace?: number; // minutes per km
+  pace?: number; // seconds per km
   speed?: number; // avg km/h
   maxSpeed?: number; // max km/h
   splits?: Split[];
@@ -143,9 +143,11 @@ export interface LocalWorkout {
 
 }
 
+export const ENCRYPTED_WORKOUTS_VAULT_KEY = 'kratos_local_workouts_v2';
+
 const STORAGE_KEYS = {
   LOCAL_WORKOUTS: 'local_workouts', // Legacy plaintext key (auto-migrated & wiped)
-  ENCRYPTED_WORKOUTS_VAULT: 'kratos_local_workouts_v2',
+  ENCRYPTED_WORKOUTS_VAULT: ENCRYPTED_WORKOUTS_VAULT_KEY,
   WORKOUT_ID_COUNTER: 'local_workout_id_counter',
 };
 
@@ -376,9 +378,9 @@ export class LocalWorkoutStorageService {
       distanceKm > 0 && params.duration > 0
         ? distanceKm / (params.duration / 3600)
         : undefined;
-    const paceMinPerKm =
+    const paceSecPerKm =
       distanceKm > 0 && params.duration > 0
-        ? params.duration / 60 / distanceKm
+        ? params.duration / distanceKm
         : undefined;
 
     const localWorkout: LocalWorkout = {
@@ -391,7 +393,7 @@ export class LocalWorkoutStorageService {
       elevation: params.elevation,
       elevationLoss: params.elevationLoss,
       steps: params.steps,
-      pace: paceMinPerKm,
+      pace: paceSecPerKm,
       speed: speedKmh,
       notes: params.notes,
       source: 'spellboundos',
@@ -536,9 +538,17 @@ export class LocalWorkoutStorageService {
   /**
    * Mark workout as synced to Nostr
    */
-  async markAsSynced(workoutId: string, nostrEventId: string): Promise<void> {
+  async markAsSynced(
+    workoutId: string,
+    nostrEventId: string,
+    routeNostrEventId?: string
+  ): Promise<void> {
     try {
-      const workouts = await this.getAllWorkouts();
+      const { workouts, ok } = await this.readAllWorkoutsChecked();
+      if (!ok) {
+        console.warn('⚠️ Could not confirm workout list while marking synced');
+        return;
+      }
       const workout = workouts.find((w) => w.id === workoutId);
 
       if (!workout) {
@@ -548,6 +558,9 @@ export class LocalWorkoutStorageService {
 
       workout.syncedToNostr = true;
       workout.nostrEventId = nostrEventId;
+      if (routeNostrEventId) {
+        workout.routeNostrEventId = routeNostrEventId;
+      }
       workout.syncedAt = new Date().toISOString();
 
       await this.persistWorkouts(workouts);
@@ -559,6 +572,22 @@ export class LocalWorkoutStorageService {
       console.error('❌ Failed to mark workout as synced:', error);
       throw error;
     }
+  }
+
+  /**
+   * Update mutable metadata fields (e.g. user-edited terrain or notes) inside the encrypted vault.
+   */
+  async updateWorkoutFields(
+    workoutId: string,
+    patch: Partial<Pick<LocalWorkout, 'terrain' | 'notes' | 'routeLabel' | 'routeNostrEventId'>>
+  ): Promise<void> {
+    const { workouts, ok } = await this.readAllWorkoutsChecked();
+    if (!ok) return;
+    const workout = workouts.find((w) => w.id === workoutId);
+    if (!workout) return;
+    Object.assign(workout, patch);
+    await this.persistWorkouts(workouts);
+    this.invalidateCache();
   }
 
   /**

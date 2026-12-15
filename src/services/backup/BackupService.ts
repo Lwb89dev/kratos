@@ -23,6 +23,7 @@ import { readLegacyHabits, readLegacyJournal } from './legacyBackupLists';
 import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
 import type { LegacyHabit, LegacyJournalEntry } from './legacyBackupLists';
+import { simplifyRoutePoints } from '../../utils/routeGeometry';
 
 import {
   BACKUP_EVENT_KIND,
@@ -283,11 +284,19 @@ export class BackupService {
       AsyncStorage.getItem('@runstr:unit_system'),
     ]);
 
+    // Compact high-resolution GPS tracks for NIP-44 relay backup so multi-hour routes
+    // never exceed the 64 KB NIP-44 chunk envelope (local AES-256-GCM vault keeps full fidelity).
+    const compactWorkouts = workouts.map((w) =>
+      w.routePoints && w.routePoints.length > 180
+        ? { ...w, routePoints: simplifyRoutePoints(w.routePoints, 10, 180) }
+        : w
+    );
+
     return {
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
       appVersion: Constants.expoConfig?.version || '2.0.0',
-      workouts,
+      workouts: compactWorkouts,
       habits: habits.length > 0 ? habits : undefined,
       journal: journalEntries.length > 0 ? journalEntries : undefined,
       preferences: {

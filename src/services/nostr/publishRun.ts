@@ -13,7 +13,7 @@ import WorkoutStatusTracker from '../fitness/WorkoutStatusTracker';
 import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
 
 export type PublishRunResult =
-  | { status: 'published'; eventId?: string }
+  | { status: 'published'; eventId?: string; routeEventId?: string }
   | { status: 'failed' }
   | { status: 'noSigner' };
 
@@ -28,10 +28,13 @@ export async function publishRun(workout: PublishableWorkout): Promise<PublishRu
 
     await WorkoutStatusTracker.markAsPosted(workout.id, result.eventId);
     if (result.eventId) {
-      // Health-app workouts aren't stored locally; markAsSynced just warns and returns
-      await LocalWorkoutStorageService.markAsSynced(workout.id, result.eventId).catch(() => {});
+      await LocalWorkoutStorageService.markAsSynced(
+        workout.id,
+        result.eventId,
+        result.routeEventId
+      ).catch(() => {});
     }
-    return { status: 'published', eventId: result.eventId };
+    return { status: 'published', eventId: result.eventId, routeEventId: result.routeEventId };
   } catch (error) {
     console.warn('[publishRun] Publish failed:', error);
     return { status: 'failed' };

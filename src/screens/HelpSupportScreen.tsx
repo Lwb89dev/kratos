@@ -67,59 +67,44 @@ export const HelpSupportScreen: React.FC<{ navigation: any }> = ({
     {
       id: 'getting-started',
       title: 'Getting started',
-      content: `Tap Start and RUNSTR creates a Nostr key for you on this phone. There is no email or password.
+      content: `Tap Forge New Identity and Kratos creates a Nostr key locally on your phone — no email, password, or Google account.
 
-Your key is the account. Back it up in Settings > Nostr Keys > Back up nsec. Without it you cannot sign in on a new phone.
-
-Already have a Nostr account? Choose Advanced on the login screen and sign in with your nsec, or with Amber on Android.`,
+Back up your key in Settings > Nostr Keys > Back up nsec, or sign in with Amber (NIP-55) so your private key never enters Kratos.`,
     },
     {
       id: 'tracking',
-      title: 'Tracking a run',
-      content: `Press and hold Start Run. RUNSTR tracks distance, pace, and splits with GPS.
+      title: 'Tracking & 2D GPS map',
+      content: `Open Train and wait a few seconds while Kratos warms up AOSP GNSS satellites. Pick your discipline, then press and hold Start.
 
-Pause and resume at any time. Tap the stop button to finish and save the run.
-
-Voice announcements and distance units are in Settings > Fitness Tracking.`,
+During the workout, Kratos records your 2D route, distance, pace/speed, elevation D+/D-, altitude, and splits. Every session is saved encrypted on-device with AndroidKeyStore AES-256-GCM.`,
     },
     {
       id: 'publishing',
-      title: 'Where my runs go',
-      content: `Every run is saved on this phone first.
+      title: 'Publishing & route map privacy',
+      content: `Nothing is auto-published without your consent.
 
-When a run finishes, RUNSTR publishes it to Nostr as a workout note (kind 1301). Published runs are public, and other Nostr apps such as Amethyst, POWR, and Chachi can show them.
+On the post-workout summary, toggle "Include Route Map on Nostr" ON to publish both your kind 1301 workout and kind 33301 GeoJSON route map, or toggle it OFF to strip all GPS coordinates and share distance & stats only.`,
+    },
+    {
+      id: 'watch',
+      title: 'SpellboundOS watch controls',
+      content: `Pair with SpellboundFit to mirror live workout controls (Pause, Resume, Lap, Stop, Note) and split milestones directly onto SpellboundOS.
 
-To keep new runs on this phone only, turn off Settings > Nostr > Publish runs to Nostr. You can still publish any run later from History.`,
+You can test the two-way link anytime in Settings > Fitness Tracking > Ping Watch.`,
     },
     {
       id: 'backup',
-      title: 'Backup and a new phone',
-      content: `RUNSTR keeps an encrypted backup of your runs on Nostr. Only your key can read it. It updates a few minutes after each run.
+      title: 'Encrypted backup & restore',
+      content: `Kratos can store a NIP-44 encrypted backup of your workout history on Nostr relays. Only your key can decrypt it.
 
-On a new phone, sign in with the same nsec and your runs restore automatically. Amber users can restore from Settings > Data & Backup > Import Data.`,
-    },
-    {
-      id: 'health',
-      title: 'Apple Health and Health Connect',
-      content: `Turn on Settings > Fitness Tracking > Sync Workouts to import runs from Apple Health (iOS) or Health Connect (Android).
-
-Runs import when you open RUNSTR.`,
-    },
-    {
-      id: 'agent',
-      title: 'Sharing runs with an AI agent',
-      content: `Settings > Nostr Keys > Share runs with your AI agent copies a prompt with your npub, your public Nostr ID.
-
-Paste it into your agent. It reads the runs you have published, using the runstr-fitness skill. Your nsec is never part of this.`,
+On a new phone, sign in with the same key or restore from Settings > Data & Backup.`,
     },
     {
       id: 'troubleshooting',
       title: 'Troubleshooting',
-      content: `A run did not publish: open History and tap Publish to Nostr on that run.
+      content: `GPS takes long to lock: step outdoors with a clear sky view and tap the GNSS pill on the Train screen to refresh AOSP assistance.
 
-Cannot sign in: check that your key starts with "nsec1" and has no spaces.
-
-Runs missing after reinstalling: sign in with the same nsec. The restore runs once, in the background, right after you sign in.`,
+A workout did not publish: open History and tap Publish to Nostr on that session.`,
     },
   ];
 
@@ -138,7 +123,7 @@ Runs missing after reinstalling: sign in with the same nsec. The restore runs on
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.introText}>
-          How RUNSTR works
+          How Kratos works
         </Text>
 
         {helpSections.map((section) => (
@@ -152,7 +137,7 @@ Runs missing after reinstalling: sign in with the same nsec. The restore runs on
         ))}
 
         <Text style={styles.footerText}>
-          Found a bug? Report it at github.com/RUNSTR-LLC/RUNSTR
+          Found a bug? Report it at github.com/Lwb89dev/kratos
         </Text>
 
         <View style={styles.bottomPadding} />
