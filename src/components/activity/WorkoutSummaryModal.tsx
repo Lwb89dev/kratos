@@ -90,6 +90,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   workout,
 }) => {
   const { isMetric, paceLabel, speedLabel } = useUnitPreference();
+  const hasAnyLocation = (workout.routePoints?.length ?? 0) >= 1;
   const hasRoute = (workout.routePoints?.length ?? 0) >= 2;
   // Privacy-by-Default: GPS route map sharing starts OFF & Home Privacy Zone (250m trim) starts ON
   const [includeRouteMap, setIncludeRouteMap] = useState<boolean>(false);
@@ -293,28 +294,42 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               contentContainerStyle={styles.scrollContent}
               scrollEnabled={!isMapDragging}
             >
-              {/* Recorded 2D Route Map Preview (Zero external tile requests while map is private!) */}
-              {hasRoute && (
+              {/* Recorded 2D Route Map — ALWAYS visible locally to the user with glowing colored trail */}
+              {hasAnyLocation && (
                 <View style={styles.mapContainer}>
                   <Kratos2DMap
                     mode="summary"
                     points={workout.routePoints || []}
-                    height={196}
+                    height={224}
                     accentColor={activityConfig.accentColor}
                     distanceLabel={formatDistance(workout.distance)}
-                    showZoomControls={false}
-                    stealthOffline={!includeRouteMap}
+                    showZoomControls={true}
                     onInteractionChange={setIsMapDragging}
                   />
-                  {!includeRouteMap && (
-                    <View style={styles.privacyMapMask}>
-                      <Ionicons name="eye-off-outline" size={26} color={theme.colors.violetBright} />
-                      <Text style={styles.privacyMaskTitle}>Map Private — Local Vault Only</Text>
-                      <Text style={styles.privacyMaskSub}>
-                        Only distance & workout stats will be shared on Nostr
-                      </Text>
-                    </View>
-                  )}
+                  {/* Non-blocking Nostr privacy pill in bottom-left above scale bar */}
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.nostrMapBadge,
+                      includeRouteMap && hasRoute
+                        ? styles.nostrMapBadgePublic
+                        : styles.nostrMapBadgePrivate,
+                    ]}
+                  >
+                    <Ionicons
+                      name={includeRouteMap && hasRoute ? 'globe-outline' : 'lock-closed'}
+                      size={11}
+                      color={includeRouteMap && hasRoute ? '#FDE68A' : '#4ADE80'}
+                    />
+                    <Text
+                      style={[
+                        styles.nostrMapBadgeText,
+                        includeRouteMap && hasRoute && { color: '#FDE68A' },
+                      ]}
+                    >
+                      {includeRouteMap && hasRoute ? 'Nostr Map ON' : 'Local Vault Only'}
+                    </Text>
+                  </View>
                 </View>
               )}
 
@@ -587,23 +602,31 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     overflow: 'hidden',
   },
-  privacyMapMask: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(7, 6, 11, 0.86)',
+  nostrMapBadge: {
+    position: 'absolute',
+    bottom: 30,
+    left: 10,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    gap: 6,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
   },
-  privacyMaskTitle: {
-    fontSize: 15,
+  nostrMapBadgePrivate: {
+    backgroundColor: 'rgba(10, 26, 18, 0.88)',
+    borderColor: 'rgba(74, 222, 128, 0.45)',
+  },
+  nostrMapBadgePublic: {
+    backgroundColor: 'rgba(42, 24, 10, 0.9)',
+    borderColor: 'rgba(251, 191, 36, 0.55)',
+  },
+  nostrMapBadgeText: {
+    fontSize: 10,
     fontWeight: '800',
-    color: theme.colors.textBright,
-  },
-  privacyMaskSub: {
-    fontSize: 12,
-    color: theme.colors.textSecondary,
-    textAlign: 'center',
+    color: '#BBF7D0',
+    letterSpacing: 0.3,
   },
   metricsGrid: {
     flexDirection: 'row',

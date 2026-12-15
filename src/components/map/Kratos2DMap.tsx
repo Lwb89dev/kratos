@@ -434,22 +434,22 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
 
           {projected.polylineStr.length > 0 && (
             <>
-              {/* Soft outer violet route glow */}
+              {/* Wide luminous colored trail aura */}
               <Polyline
                 points={projected.polylineStr}
                 fill="none"
                 stroke={accentColor}
-                strokeWidth={9}
-                strokeOpacity={0.28}
+                strokeWidth={12}
+                strokeOpacity={0.36}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-              {/* Main crisp route line */}
+              {/* Main vivid colored route trail */}
               <Polyline
                 points={projected.polylineStr}
                 fill="none"
                 stroke={accentColor}
-                strokeWidth={4.5}
+                strokeWidth={5.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -457,9 +457,9 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
               <Polyline
                 points={projected.polylineStr}
                 fill="none"
-                stroke="#F5F3FF"
-                strokeWidth={1.5}
-                strokeOpacity={0.85}
+                stroke="#FFFFFF"
+                strokeWidth={2}
+                strokeOpacity={0.9}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />

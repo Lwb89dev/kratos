@@ -311,7 +311,14 @@ export class SimpleRunTracker {
    */
   async startTracking(
     activityType: MovementActivityType,
-    presetDistance?: number
+    presetDistance?: number,
+    initialFix?: {
+      lat: number;
+      lon: number;
+      alt?: number | null;
+      acc?: number | null;
+      heading?: number | null;
+    } | null
   ): Promise<boolean> {
     // CRITICAL FIX: Guard against double-calls that would reset distance
     if (this.isTracking) {
@@ -336,6 +343,35 @@ export class SimpleRunTracker {
     this.cachedGpsPoints = [];
     this.recordedRoute = [];
     this.lastCursor = null;
+    if (
+      initialFix &&
+      Number.isFinite(initialFix.lat) &&
+      Number.isFinite(initialFix.lon) &&
+      (initialFix.lat !== 0 || initialFix.lon !== 0)
+    ) {
+      this.lastCursor = {
+        lat: initialFix.lat,
+        lon: initialFix.lon,
+        heading: initialFix.heading,
+        accuracy: initialFix.acc,
+        altitude: initialFix.alt,
+      };
+      this.recordedRoute.push({
+        lat: initialFix.lat,
+        lon: initialFix.lon,
+        alt:
+          initialFix.alt !== null &&
+          initialFix.alt !== undefined &&
+          Number.isFinite(initialFix.alt)
+            ? Math.round(initialFix.alt * 10) / 10
+            : undefined,
+        ts: this.startTime,
+        acc:
+          initialFix.acc !== null && initialFix.acc !== undefined
+            ? Math.round(initialFix.acc)
+            : undefined,
+      });
+    }
     this.lastGpsPoint = null;
     this.lastFilteredPoint = null;
     this.runningDistance = 0;
@@ -439,6 +475,47 @@ export class SimpleRunTracker {
     this.resetGPSRestartCounter();
   }
 
+  private recordVisualRoutePoint(loc: AospLocationObject): void {
+    if (!this.isTracking || this.isPaused) return;
+    const { latitude, longitude, altitude, accuracy, speed } = loc.coords;
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      (latitude === 0 && longitude === 0)
+    ) {
+      return;
+    }
+    if (accuracy !== null && accuracy !== undefined && accuracy > 65) {
+      return;
+    }
+    const ts = loc.timestamp || Date.now();
+    const prev = this.recordedRoute[this.recordedRoute.length - 1];
+    const shouldAppend =
+      !prev ||
+      vincentyMeters(prev.lat, prev.lon, latitude, longitude) >= 2.0 ||
+      ts - prev.ts >= 4000;
+    if (!shouldAppend) return;
+
+    const MAX_ROUTE_POINTS = 12000;
+    if (this.recordedRoute.length >= MAX_ROUTE_POINTS) {
+      this.recordedRoute = this.recordedRoute.filter((_, idx) => idx % 2 === 0);
+    }
+    this.recordedRoute.push({
+      lat: latitude,
+      lon: longitude,
+      alt:
+        altitude !== null && altitude !== undefined && Number.isFinite(altitude)
+          ? Math.round(altitude * 10) / 10
+          : undefined,
+      ts,
+      spd:
+        speed !== null && speed !== undefined && Number.isFinite(speed) && speed >= 0
+          ? Math.round(speed * 100) / 100
+          : undefined,
+      acc: accuracy !== null && accuracy !== undefined ? Math.round(accuracy) : undefined,
+    });
+  }
+
   /**
    * Subscribe to native AOSP LocationManager stream and drain any buffered background points
    */
@@ -455,6 +532,7 @@ export class SimpleRunTracker {
         accuracy: loc.coords.accuracy,
         altitude: loc.coords.altitude,
       };
+      this.recordVisualRoutePoint(loc);
       this.handleIncomingAospLocations([loc]);
     });
   }
@@ -711,6 +789,29 @@ export class SimpleRunTracker {
     const splits = this.splitTracker.getSplits();
     const completedActivity = getActivityConfig(this.activityType);
     const routePoints = [...this.recordedRoute];
+    if (
+      this.lastCursor &&
+      Number.isFinite(this.lastCursor.lat) &&
+      Number.isFinite(this.lastCursor.lon)
+    ) {
+      const lastPt = routePoints[routePoints.length - 1];
+      if (
+        !lastPt ||
+        vincentyMeters(lastPt.lat, lastPt.lon, this.lastCursor.lat, this.lastCursor.lon) >= 1.5
+      ) {
+        routePoints.push({
+          lat: this.lastCursor.lat,
+          lon: this.lastCursor.lon,
+          alt:
+            this.lastCursor.altitude !== null &&
+            this.lastCursor.altitude !== undefined &&
+            Number.isFinite(this.lastCursor.altitude)
+              ? Math.round(this.lastCursor.altitude * 10) / 10
+              : undefined,
+          ts: Date.now(),
+        });
+      }
+    }
     const altStats = computeAltitudeStats(routePoints);
     const terrain = inferTerrain(this.activityType, distance, elevationGain);
 

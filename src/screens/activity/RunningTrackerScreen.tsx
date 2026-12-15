@@ -325,7 +325,19 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       setLiveRoute([]);
       // Hand off smoothly from warmup to foreground service (5s grace keeps GNSS hot!)
       aospLocationService.stopWarmup().catch(() => {});
-      await simpleRunTracker.startTracking(selectedActivity, preset?.meters);
+      await simpleRunTracker.startTracking(
+        selectedActivity,
+        preset?.meters,
+        liveCursor
+          ? {
+              lat: liveCursor.lat,
+              lon: liveCursor.lon,
+              heading: liveCursor.heading,
+              acc: liveCursor.accuracy,
+              alt: gpsWarmup.location?.coords.altitude,
+            }
+          : null
+      );
       initializeTracking();
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

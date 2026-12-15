@@ -127,15 +127,15 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
             style={styles.content}
             showsVerticalScrollIndicator={false}
           >
-            {run.routePoints && run.routePoints.length >= 2 && (
+            {run.routePoints && run.routePoints.length >= 1 && (
               <View style={{ marginBottom: 14 }}>
                 <Kratos2DMap
                   mode="summary"
                   points={run.routePoints}
-                  height={180}
+                  height={210}
                   accentColor={activityConfig.accentColor}
                   distanceLabel={formatDistance(workout.distance)}
-                  showZoomControls={false}
+                  showZoomControls={true}
                 />
                 {run.elevationProfile && run.elevationProfile.length >= 2 && (
                   <ElevationProfileChart
