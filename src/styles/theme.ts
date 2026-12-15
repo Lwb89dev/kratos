@@ -1,108 +1,120 @@
 /**
- * RUNSTR Theme System
- * Exact values from HTML mockup CSS
+ * Kratos Theme System — Obsidian & Nostr Violet Edition
+ *
+ * High-contrast dark aesthetic built for outdoor glanceability, OLED efficiency,
+ * and modern Spartan-Nostr craft:
+ * - Deep Obsidian canvas (#07060B) + layered Basalt cards (#11101A / #191726)
+ * - Crisp Alabaster primary typography (#F8F7FC) & Ash-Lavender secondary (#C4BEDA)
+ * - Nostr Royal Violet (#8B5CF6 / #A855F7) primary energy & active rings
+ * - Forged Bronze/Gold (#F59E0B) reserved for podiums, PRs & lightning zaps
+ *
+ * Legacy color token aliases (orangeBright, textOrange, etc.) are preserved
+ * and mapped onto the Kratos palette so every component upgrades seamlessly.
  */
 
 export const colors = {
-  // Core backgrounds - OLED-friendly, cards layer visibly on canvas
-  background: '#050505', // body background (near-black, lets cards layer)
-  cardBackground: '#0a0a0a', // all cards
-  card: '#0a0a0a', // alias for cardBackground for compatibility
-  border: '#1a1a1a', // card borders, separators
-  surface: '#1a1a1a', // raised surfaces on cards: buttons, inputs, toasts
-  borderStrong: '#2a2a2a', // border on a raised surface
+  // Core layered obsidian surfaces
+  background: '#07060B',
+  cardBackground: '#11101A',
+  card: '#11101A',
+  surface: '#191726',
+  surfaceElevated: '#221F33',
+  border: '#242136',
+  borderStrong: '#383354',
 
-  // Orange palette - from RUNSTR logo
-  orangeBright: '#FF9D42', // Bright orange (highlights, active states)
-  orangeDeep: '#FF7B1C', // Deep orange (primary actions, mid-tones)
-  orangeBurnt: '#E65100', // Burnt orange (darker accents, emphasis)
-  orangeDark: '#BF360C', // Dark orange (subtle accents)
+  // Kratos Nostr Violet primary energy scale
+  violetBright: '#C084FC',
+  violet: '#9333EA',
+  violetCore: '#8B5CF6',
+  violetDeep: '#6D28D9',
+  violetMuted: 'rgba(139, 92, 246, 0.16)',
+  violetSubtle: 'rgba(139, 92, 246, 0.08)',
 
-  // Text colors - ALL ORANGE, NO WHITE
-  text: '#FFB366', // Light orange for primary text (readable on black)
-  textSecondary: '#FF9D42', // Bright orange for secondary text
-  textMuted: '#CC7A33', // Muted orange for labels
-  textDark: '#996633', // Dark orange for details
-  textOrange: '#FF9D42', // Bright orange for headings/emphasis
-  textOrangeDeep: '#FF7B1C', // Deep orange text variant
-  textBright: '#FFB366', // Light orange (replaces white)
+  // Forged Bronze / Gold (medals, PRs, zaps)
+  gold: '#F59E0B',
+  goldSoft: 'rgba(245, 158, 11, 0.16)',
 
-  // Accent colors - updated to orange theme
-  accent: '#FF7B1C', // Primary accent (deep orange)
-  accentBright: '#FF9D42', // Bright accent (bright orange)
-  accentText: '#000000', // Black text on bright orange backgrounds
+  // Legacy token aliases mapped to Kratos Violet palette for zero breakage
+  orangeBright: '#A855F7',
+  orangeDeep: '#8B5CF6',
+  orangeBurnt: '#6D28D9',
+  orangeDark: '#4C1D95',
 
-  // Button styles - orange theme
-  button: 'transparent', // .manage-wallet-btn, .edit-btn background
-  buttonBorder: '#FF7B1C', // Orange button borders
-  buttonHover: '#1a1a1a', // hover states, .nav-item.active
-  buttonPrimary: '#FF7B1C', // Primary button background (deep orange)
+  // Crisp readable alabaster / ash typography
+  text: '#F8F7FC',
+  textPrimary: '#F8F7FC',
+  textBright: '#FFFFFF',
+  textSecondary: '#C4BEDA',
+  textMuted: '#8B84A6',
+  textDark: '#5E5878',
+  textTertiary: '#6F698A',
+  textOrange: '#C084FC',
+  textOrangeDeep: '#9333EA',
 
-  // Modal overlay - standardized opacity
-  modalOverlay: 'rgba(0, 0, 0, 0.92)', // Near-opaque for OLED; avoids the 0.85 uncanny valley
+  // Accents
+  accent: '#8B5CF6',
+  accentBright: '#A855F7',
+  accentText: '#FFFFFF',
+  primary: '#8B5CF6',
 
-  // Input focus state
-  inputFocus: '#FF7B1C', // Orange border when input is focused
+  // Interactive buttons
+  button: 'transparent',
+  buttonBorder: '#8B5CF6',
+  buttonHover: '#191726',
+  buttonPrimary: '#8B5CF6',
 
-  // Special backgrounds
-  prizeBackground: '#1a1a1a', // .challenge-prize background
-  navBackground: '#0a0a0a', // .bottom-nav background
-  syncBackground: '#333333', // .sync-icon, .leaderboard-avatar background
-  switchTrackOff: '#3a3a3a', // Switch/toggle track when OFF (neutral, reads as off; NOT orange)
+  // Overlays & chrome
+  modalOverlay: 'rgba(5, 4, 10, 0.92)',
+  inputFocus: '#A855F7',
+  prizeBackground: '#191726',
+  navBackground: '#0D0C14',
+  syncBackground: '#242136',
+  switchTrackOff: '#2F2B44',
 
-  // Status indicators
-  statusConnected: '#FF9D42', // Connected state (bright orange)
-  statusDot: '#666666', // .status-dot
+  // Semantic status indicators
+  statusConnected: '#22C55E',
+  statusDot: '#5E5878',
+  gray: '#2B2740',
+  error: '#EF4444',
+  warning: '#F59E0B',
+  success: '#22C55E',
 
-  // Additional colors needed by components
-  textPrimary: '#FFB366', // Light orange for primary text (NO WHITE)
-  primary: '#FF7B1C', // Primary action color (deep orange)
-  textTertiary: '#999999', // For darker text
-  gray: '#333333', // For borders and backgrounds
-  error: '#FF6B00', // Error messages and validation (vivid orange)
-  warning: '#FF9D42', // Warning/security indicators (bright orange)
-  success: '#FF9D42', // Success states - ORANGE not green (matches theme)
-
-  // Consolidated button styling - single source of truth
   buttons: {
     primary: {
-      background: '#FF7B1C',
-      text: '#000000',
-      border: '#E65100',
+      background: '#8B5CF6',
+      text: '#FFFFFF',
+      border: '#A855F7',
     },
     secondary: {
-      background: 'transparent',
-      text: '#FF7B1C',
-      border: '#FF7B1C',
+      background: '#191726',
+      text: '#F8F7FC',
+      border: '#383354',
     },
   },
 } as const;
 
 export const typography = {
-  // Exact font sizes from CSS
-  statusBar: 16, // .status-bar
-  teamName: 20, // .team-name
-  prizeNumber: 24, // .prize-number
-  balanceNumber: 24, // .balance-number
-  leaderboardTitle: 18, // .leaderboard-title
-  cardTitle: 16, // .card-title
-  leaderboardName: 15, // .leaderboard-name
-  aboutText: 14, // .about-text
-  eventName: 13, // .event-name, .challenge-name
-  prizeCurrency: 12, // .prize-currency
-  rankText: 12, // .rank font-size
-  eventDetails: 11, // .event-details
-  aboutTitle: 11, // .about-title
-  addBtn: 10, // .add-btn
-  challengePrize: 10, // .challenge-prize
-  navLabel: 10, // .nav-label
+  statusBar: 16,
+  teamName: 20,
+  prizeNumber: 24,
+  balanceNumber: 24,
+  leaderboardTitle: 18,
+  cardTitle: 16,
+  leaderboardName: 15,
+  aboutText: 14,
+  eventName: 13,
+  prizeCurrency: 12,
+  rankText: 12,
+  eventDetails: 11,
+  aboutTitle: 11,
+  addBtn: 10,
+  challengePrize: 10,
+  navLabel: 11,
 
-  // Additional typography needed by components
-  headingSecondary: 18, // Secondary heading size
-  headingTertiary: 16, // Tertiary heading size
-  body: 14, // Body text size
+  headingSecondary: 18,
+  headingTertiary: 16,
+  body: 14,
 
-  // Font weights - exact from CSS
   weights: {
     regular: '400' as const,
     medium: '500' as const,
@@ -111,21 +123,19 @@ export const typography = {
     extraBold: '800' as const,
   },
 
-  // Semantic size scale — prefer for new work
   size: {
-    xs: 11, // UPPERCASE labels, micro-eyebrow
-    sm: 13, // secondary body, metadata
-    base: 15, // body text
-    md: 17, // item titles, nav
-    lg: 22, // section headings
-    xl: 32, // stat numbers, prominent values
-    '2xl': 48, // hero numbers
-    '3xl': 72, // tracker distance / timer
+    xs: 11,
+    sm: 13,
+    base: 15,
+    md: 17,
+    lg: 22,
+    xl: 32,
+    '2xl': 48,
+    '3xl': 72,
   },
 } as const;
 
 export const spacing = {
-  // Legacy scale — kept for existing call sites, prefer spacing.scale for new work
   xs: 2,
   sm: 4,
   md: 6,
@@ -134,49 +144,43 @@ export const spacing = {
   xxl: 16,
   xxxl: 20,
 
-  // Semantic scale — 4pt grid, use for new work
   scale: {
-    xs: 4, // tight gaps, inner padding
-    sm: 8, // default element gap
-    md: 12, // between grouped elements
-    lg: 16, // card internal padding
-    xl: 24, // section gap
-    '2xl': 32, // screen padding
-    '3xl': 48, // hero / top-of-screen breathing room
+    xs: 4,
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 24,
+    '2xl': 32,
+    '3xl': 48,
   },
 } as const;
 
 export const borderRadius = {
-  // Exact border radius from CSS
-  small: 6, // .menu-btn, .manage-wallet-btn, .challenge-prize
-  medium: 8, // .nav-item
-  large: 12, // .main-leaderboard, .events-card, .rank.top3, .add-btn
-  xl: 16, // .leaderboard-avatar size / 2
-  circle: 18, // .leaderboard-avatar border-radius
-  round: 50, // For fully round elements
+  small: 8,
+  medium: 12,
+  large: 16,
+  xl: 20,
+  circle: 24,
+  round: 999,
 } as const;
 
 export const layout = {
-  // Exact layout values from CSS
-  phoneWidth: 375, // .phone-container width
-  phoneHeight: 812, // .phone-container height
-  statusBarHeight: 44, // Combined status bar area
-  bottomNavHeight: 50, // .bottom-nav height
-  headerHeight: 56, // .header total height
+  phoneWidth: 375,
+  phoneHeight: 812,
+  statusBarHeight: 44,
+  bottomNavHeight: 64,
+  headerHeight: 58,
 
-  // Component sizes - exact from CSS
-  menuBtnSize: 28, // .menu-btn width/height
-  rankSize: 24, // .rank width/height
-  avatarSize: 36, // .leaderboard-avatar width/height
-  profileAvatarSize: 64, // .profile-avatar width/height
-  syncIconSize: 32, // .sync-icon width/height
+  menuBtnSize: 36,
+  rankSize: 28,
+  avatarSize: 38,
+  profileAvatarSize: 64,
+  syncIconSize: 32,
 
-  // Battery indicator - exact from CSS
-  batteryWidth: 24, // .battery width
-  batteryHeight: 12, // .battery height
+  batteryWidth: 24,
+  batteryHeight: 12,
 } as const;
 
-// Theme object combining all values
 export const theme = {
   colors,
   typography,

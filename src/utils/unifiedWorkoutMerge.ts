@@ -81,7 +81,9 @@ export function localToWorkout(local: LocalWorkout, userId: string): Workout {
     // GPS tracking fields
     splits: local.splits,
     elevation: local.elevation,
+    elevationLoss: local.elevationLoss,
     speed: local.speed,
+    maxSpeed: local.maxSpeed,
     raceDistance: local.raceDistance,
     steps: local.steps,
     // Route fields
@@ -115,6 +117,8 @@ export function localToWorkout(local: LocalWorkout, userId: string): Workout {
       originalSource: local.source,
       nostrEventId: local.nostrEventId,
       syncedToNostr: local.syncedToNostr,
+      spellboundUuid: local.spellboundUuid,
+      spellboundOrigin: local.spellboundOrigin,
     },
   };
 }
@@ -138,18 +142,18 @@ export function mergeWorkoutsWithDeduplication(
   healthWorkouts: Workout[],
   userId: string
 ): MergeResult {
-  // Build a set of IDs from local workouts that came from health apps
-  const importedHealthIds = new Set<string>();
+  // Build a set of IDs from local workouts imported from external devices (SpellboundOS)
+  const importedIds = new Set<string>();
   localWorkouts.forEach((w) => {
-    if (w.source === 'healthkit' || w.source === 'health_connect') {
-      importedHealthIds.add(w.id);
+    if (w.source === 'spellboundos') {
+      importedIds.add(w.id);
+      if (w.spellboundUuid) importedIds.add(w.spellboundUuid);
     }
   });
 
-  // Filter out health workouts that are already in local storage
+  // Filter out external workouts that are already in local storage
   const uniqueHealthWorkouts = healthWorkouts.filter((hw) => {
-    // Check exact ID match
-    if (importedHealthIds.has(hw.id)) {
+    if (importedIds.has(hw.id)) {
       return false;
     }
 

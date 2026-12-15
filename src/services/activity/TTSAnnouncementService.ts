@@ -8,20 +8,23 @@ import { Audio, InterruptionModeIOS, InterruptionModeAndroid } from 'expo-av';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TTSPreferencesService } from './TTSPreferencesService';
 import type { Split } from './SplitTrackingService';
+import { getActivityConfig, type MovementActivityType } from '../../config/activities';
 
 type UnitSystem = 'metric' | 'imperial';
 const UNIT_PREFERENCE_KEY = '@runstr:unit_preference';
 
 interface WorkoutData {
-  type: 'running' | 'walking' | 'cycling';
+  type: MovementActivityType;
   distance: number; // in meters
   duration: number; // in seconds
   calories: number;
   elevation?: number; // in meters
-  pace?: number; // minutes per km (for running)
-  speed?: number; // km/h (for cycling)
+  elevationLoss?: number; // in meters
+  pace?: number; // minutes per km (for pace-based sports)
+  speed?: number; // km/h (for speed-based sports)
+  maxSpeed?: number; // km/h
   steps?: number; // for walking
-  splits?: Split[]; // kilometer splits
+  splits?: Split[]; // kilometer/interval splits
 }
 
 export class TTSAnnouncementService {
@@ -233,8 +236,7 @@ export class TTSAnnouncementService {
     const isMetric = unitSystem === 'metric';
 
     // Activity type and distance
-    const activityType =
-      workout.type.charAt(0).toUpperCase() + workout.type.slice(1);
+    const config = getActivityConfig(workout.type);
     const distance = this.formatDistance(workout.distance, unitSystem);
 
     if (workout.type === 'running') {
@@ -243,17 +245,19 @@ export class TTSAnnouncementService {
       parts.push(`You completed a ${distance} cycling ride`);
     } else if (workout.type === 'walking') {
       parts.push(`You completed a ${distance} walk`);
+    } else {
+      parts.push(`You completed a ${distance} ${config.label.toLowerCase()} workout`);
     }
 
     // Duration
     const duration = this.formatDurationVoice(workout.duration);
     parts.push(`in ${duration}`);
 
-    // Pace or Speed
-    if (workout.type === 'running' && workout.pace) {
+    // Pace or Speed based on sport primary metric
+    if (config.primaryMetric === 'pace' && workout.pace) {
       const pace = this.formatPaceVoice(workout.pace, unitSystem);
       parts.push(`at an average pace of ${pace} per ${isMetric ? 'kilometer' : 'mile'}`);
-    } else if (workout.type === 'cycling' && workout.speed) {
+    } else if (config.primaryMetric === 'speed' && workout.speed) {
       // Convert speed to miles per hour if imperial
       const speed = isMetric
         ? workout.speed.toFixed(1)

@@ -33,16 +33,32 @@ export class SplitTrackingService {
   /**
    * Start tracking splits for a new session
    * @param startTime - Timestamp when session started
-   * @param unitSystem - 'metric' for 1km splits, 'imperial' for 1 mile splits
+   * @param unitSystem - 'metric' for km splits, 'imperial' for mile splits
+   * @param customSplitIntervalMeters - Optional activity-specific split interval (e.g. 5000m for cycling)
    */
-  start(startTime: number, unitSystem: UnitSystem = 'metric'): void {
+  start(
+    startTime: number,
+    unitSystem: UnitSystem = 'metric',
+    customSplitIntervalMeters?: number
+  ): void {
     this.splits = [];
     this.lastSplitDistance = 0;
     this.startTime = startTime;
     this.pausedDuration = 0;
     this.unitSystem = unitSystem;
-    // 1km = 1000m, 1 mile = 1609m
-    this.splitInterval = unitSystem === 'imperial' ? 1609 : 1000;
+    if (customSplitIntervalMeters && customSplitIntervalMeters >= 500) {
+      this.splitInterval =
+        unitSystem === 'imperial'
+          ? Math.round((customSplitIntervalMeters / 1000) * 1609)
+          : customSplitIntervalMeters;
+    } else {
+      // 1km = 1000m, 1 mile = 1609m
+      this.splitInterval = unitSystem === 'imperial' ? 1609 : 1000;
+    }
+  }
+
+  getSplitIntervalMeters(): number {
+    return this.splitInterval;
   }
 
   /**
@@ -64,17 +80,18 @@ export class SplitTrackingService {
     if (currentKm > lastKm && currentKm > 0) {
       // New split completed!
       const splitNumber = currentKm;
-      const distanceKm = currentKm;
+      const intervalKm = this.splitInterval / 1000;
+      const distanceKm = Number((currentKm * intervalKm).toFixed(2));
 
-      // Calculate split time (time for this specific kilometer)
+      // Calculate split time (time for this specific split)
       const previousSplitTime =
         this.splits.length > 0
           ? this.splits[this.splits.length - 1].elapsedTime
           : 0;
       const splitTime = currentElapsedSeconds - previousSplitTime;
 
-      // Calculate pace (seconds per km for this split)
-      const pace = splitTime; // Since each split is 1km, split time = pace
+      // Normalize pace to seconds per km (or per mile in imperial)
+      const pace = intervalKm > 0 ? splitTime / intervalKm : splitTime;
 
       const newSplit: Split = {
         number: splitNumber,

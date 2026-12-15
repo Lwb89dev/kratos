@@ -3,8 +3,8 @@
  * TypeScript definitions for users, authentication, and profiles
  */
 
-// Authentication Types
-export type AuthProvider = 'apple' | 'google' | 'nostr';
+// Authentication Types (Nostr-only in Kratos)
+export type AuthProvider = 'nostr';
 
 export interface User {
   id: string;

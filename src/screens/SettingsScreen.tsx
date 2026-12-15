@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { View, SafeAreaView, KeyboardAvoidingView, TouchableOpacity, Platform } from 'react-native';
+import { View, Text, SafeAreaView, KeyboardAvoidingView, TouchableOpacity, Platform } from 'react-native';
 import { OstrichRefreshScrollView } from '../components/ui/OstrichRefreshScrollView';
 import { theme } from '../styles/theme';
 import { CustomAlert } from '../components/ui/CustomAlert';
@@ -44,9 +44,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           onPress={state.handleBack}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
         </TouchableOpacity>
-        <View style={styles.headerSpacer} />
+        <Text style={styles.headerTitle}>Settings</Text>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -67,15 +67,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onTTSSettingChange={state.handleTTSSettingChange}
             isMetric={state.isMetric}
             onSetUnitSystem={state.setUnitSystem}
-            healthKitSyncEnabled={state.healthKitSyncEnabled}
-            healthKitAuthorized={state.healthKitAuthorized}
-            healthKitLastSync={state.healthKitLastSync}
-            onHealthKitSyncToggle={state.handleHealthKitSyncToggle}
-            healthConnectSyncEnabled={state.healthConnectSyncEnabled}
-            healthConnectAvailable={state.healthConnectAvailable}
-            healthConnectAuthorized={state.healthConnectAuthorized}
-            healthConnectLastSync={state.healthConnectLastSync}
-            onHealthConnectSyncToggle={state.handleHealthConnectSyncToggle}
+            spellboundFitInstalled={state.spellboundFitInstalled}
+            spellboundWatchAlertsEnabled={state.spellboundWatchAlertsEnabled}
+            spellboundImportedCount={state.spellboundImportedCount}
+            onSpellboundWatchAlertsToggle={state.handleSpellboundWatchAlertsToggle}
+            onPingSpellboundWatch={state.handlePingSpellboundWatch}
+            onImportSpellboundFromClipboard={state.handleImportSpellboundFromClipboard}
           />
 
           <NostrPostingSection />

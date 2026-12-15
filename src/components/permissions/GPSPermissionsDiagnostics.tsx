@@ -24,14 +24,15 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import * as Location from 'expo-location';
 import * as IntentLauncher from 'expo-intent-launcher';
-import * as Application from 'expo-application';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import { BatteryOptimizationService } from '../../services/activity/BatteryOptimizationService';
+import { aospLocationService } from '../../services/native/AospLocationService';
+import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
+
+const KRATOS_PACKAGE_ID = 'dev.spellboundfit.kratos';
 
 // Android API level constants
 const ANDROID_10 = 29;
@@ -195,19 +196,17 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
     try {
       const androidVersion = getAndroidVersion();
 
-      // 1. Check Location Services (system-wide)
-      const providerStatus = await Location.getProviderStatusAsync();
+      // 1. Check Location Services (AOSP LocationManager)
+      const providerStatus = await aospLocationService.getProviderStatus();
       const locationServicesEnabled =
         providerStatus.locationServicesEnabled ?? true;
       const gpsAvailable = providerStatus.gpsAvailable ?? true;
 
       // 2. Check Foreground Permission
-      const fgPerm = await Location.getForegroundPermissionsAsync();
-      const foregroundGranted = fgPerm.status === 'granted';
+      const foregroundGranted = await aospLocationService.hasForegroundPermission();
 
       // 3. Check Background Permission
-      const bgPerm = await Location.getBackgroundPermissionsAsync();
-      const backgroundGranted = bgPerm.status === 'granted';
+      const backgroundGranted = await aospLocationService.hasBackgroundPermission();
 
       // Determine background status
       let backgroundStatus: 'always' | 'while_using' | 'denied' | 'unknown' =
@@ -226,13 +225,11 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
       let preciseStatus: 'granted' | 'denied' | 'unknown' = 'granted';
 
       if (showPreciseOption && foregroundGranted) {
-        // Android 16+ (API 36): Precision detection is unreliable
         if (androidVersion >= ANDROID_16) {
           preciseStatus = 'unknown';
-          preciseGranted = true; // Assume granted, let user verify manually
+          preciseGranted = true;
         } else {
-          const accuracy = (fgPerm as any).accuracy;
-          preciseGranted = accuracy === 'full' || accuracy === undefined;
+          preciseGranted = await aospLocationService.hasPreciseLocationPermission();
           preciseStatus = preciseGranted ? 'granted' : 'denied';
         }
       }
@@ -250,16 +247,16 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
       const isAndroid12 =
         androidVersion >= ANDROID_12 && androidVersion <= ANDROID_12L;
 
-      // 8. Check Notification Permission (Android 13+)
+      // 8. Check Notification Permission (Android 13+ AOSP + SpellboundOS alerts)
       const showNotificationOption = androidVersion >= ANDROID_13;
       let notificationGranted = true;
       if (showNotificationOption) {
         try {
-          const notifStatus = await Notifications.getPermissionsAsync();
-          notificationGranted = notifStatus.status === 'granted';
+          const notifStatus = await spellboundNotificationService.getNotificationPermissionStatus();
+          notificationGranted = notifStatus === 'granted';
         } catch (e) {
           console.warn('[GPSPermissionsDiagnostics] Error checking notification permission:', e);
-          notificationGranted = true; // Assume granted on error
+          notificationGranted = true;
         }
       }
 
@@ -319,8 +316,8 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
 
     // Android 10: Can try dialog first
     if (androidVersion === ANDROID_10) {
-      const { status } = await Location.requestBackgroundPermissionsAsync();
-      if (status === 'granted') {
+      const bgStatus = await aospLocationService.requestBackgroundPermission();
+      if (bgStatus === 'granted') {
         checkStatus();
         return;
       }
@@ -363,8 +360,7 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
   };
 
   const handleFixBatteryOptimization = async () => {
-    const packageName =
-      Application.applicationId || 'com.anonymous.runstr.project';
+    const packageName = KRATOS_PACKAGE_ID;
 
     try {
       // Try direct battery optimization dialog
@@ -402,8 +398,7 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
   };
 
   const handleFixAndroid12 = async () => {
-    const packageName =
-      Application.applicationId || 'com.anonymous.runstr.project';
+    const packageName = KRATOS_PACKAGE_ID;
 
     Alert.alert(
       'Android 12 Background Protection',
@@ -434,9 +429,9 @@ export const GPSPermissionsDiagnostics: React.FC = () => {
   };
 
   const handleFixNotificationPermission = async () => {
-    // Try to request permission first
+    // Try to request permission first via pure AOSP PermissionsAndroid
     try {
-      const { status: newStatus } = await Notifications.requestPermissionsAsync();
+      const newStatus = await spellboundNotificationService.requestNotificationPermission();
       if (newStatus === 'granted') {
         checkStatus();
         return;
@@ -727,7 +722,7 @@ const StatusRow: React.FC<StatusRowProps> = ({
           <Ionicons
             name="chevron-forward"
             size={14}
-            color={theme.colors.text}
+            color="#FFFFFF"
           />
         </TouchableOpacity>
       )}
@@ -763,7 +758,7 @@ const styles = StyleSheet.create({
   allGoodBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 123, 28, 0.15)',
+    backgroundColor: 'rgba(139, 92, 246, 0.18)',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
@@ -833,16 +828,16 @@ const styles = StyleSheet.create({
   fixButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.text,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+    backgroundColor: theme.colors.violetCore,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 12,
     marginLeft: 12,
   },
   fixButtonText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: theme.colors.text,
+    fontWeight: '700',
+    color: '#FFFFFF',
     marginRight: 2,
   },
   footer: {

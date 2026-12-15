@@ -189,10 +189,10 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   alertBox: {
-    backgroundColor: theme.colors.cardBackground, // #0a0a0a
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: 'rgba(255, 157, 66, 0.3)',
+    backgroundColor: theme.colors.cardBackground,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(139, 92, 246, 0.42)',
     padding: 24,
     width: '100%',
     maxWidth: 320,
@@ -238,9 +238,9 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   defaultButton: {
-    backgroundColor: 'rgba(255, 157, 66, 0.12)',
+    backgroundColor: 'rgba(139, 92, 246, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 157, 66, 0.3)',
+    borderColor: 'rgba(168, 85, 247, 0.4)',
   },
   cancelButton: {
     backgroundColor: 'transparent',
@@ -248,9 +248,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   destructiveButton: {
-    backgroundColor: 'rgba(255, 157, 66, 0.12)',
+    backgroundColor: 'rgba(239, 68, 68, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 157, 66, 0.3)',
+    borderColor: 'rgba(239, 68, 68, 0.42)',
   },
   buttonText: {
     fontSize: 15,
@@ -261,6 +261,6 @@ const styles = StyleSheet.create({
     color: theme.colors.textMuted,
   },
   destructiveButtonText: {
-    color: theme.colors.orangeBright,
+    color: '#FCA5A5',
   },
 });

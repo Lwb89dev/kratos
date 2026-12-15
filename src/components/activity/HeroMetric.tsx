@@ -1,6 +1,5 @@
 /**
- * HeroMetric - Large centered metric display for cardio tracking screens
- * Shows primary metric (distance/steps/speed) prominently with optional secondary value
+ * HeroMetric - High-contrast outdoor-glanceable live metric HUD
  */
 
 import React from 'react';
@@ -8,10 +7,10 @@ import { View, Text, StyleSheet } from 'react-native';
 import { theme } from '../../styles/theme';
 
 interface HeroMetricProps {
-  primaryValue: string; // "5.24" or "1,847"
-  primaryUnit: string; // "km" or "steps"
-  secondaryValue?: string; // "28:45" (duration)
-  secondaryLabel?: string; // "Duration" (optional label under secondary)
+  primaryValue: string;
+  primaryUnit: string;
+  secondaryValue?: string;
+  secondaryLabel?: string;
 }
 
 export const HeroMetric: React.FC<HeroMetricProps> = ({
@@ -22,19 +21,17 @@ export const HeroMetric: React.FC<HeroMetricProps> = ({
 }) => {
   return (
     <View style={styles.container}>
-      {/* Primary Metric (huge) */}
-      <View style={styles.primaryContainer}>
+      <View style={styles.primaryRow}>
         <Text style={styles.primaryValue}>{primaryValue}</Text>
-        <Text style={styles.primaryUnit}>{primaryUnit}</Text>
+        <Text style={styles.primaryUnit}>{primaryUnit.toUpperCase()}</Text>
       </View>
 
-      {/* Secondary Metric (large) */}
       {secondaryValue && (
-        <View style={styles.secondaryContainer}>
+        <View style={styles.timerPill}>
           <Text style={styles.secondaryValue}>{secondaryValue}</Text>
-          {secondaryLabel && (
+          {secondaryLabel ? (
             <Text style={styles.secondaryLabel}>{secondaryLabel}</Text>
-          )}
+          ) : null}
         </View>
       )}
     </View>
@@ -44,39 +41,51 @@ export const HeroMetric: React.FC<HeroMetricProps> = ({
 const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
-    paddingVertical: 24,
+    paddingVertical: 20,
   },
-  primaryContainer: {
-    alignItems: 'center',
-    marginBottom: 8,
+  primaryRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+    gap: 8,
   },
   primaryValue: {
-    fontSize: 72,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-    lineHeight: 80,
-    letterSpacing: -2,
+    fontSize: 74,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    lineHeight: 82,
+    letterSpacing: -2.5,
+    fontVariant: ['tabular-nums'],
   },
   primaryUnit: {
-    fontSize: 24,
-    fontWeight: theme.typography.weights.medium,
-    color: theme.colors.textMuted,
-    marginTop: -4,
+    fontSize: 20,
+    fontWeight: '700',
+    color: theme.colors.violetBright,
+    letterSpacing: 1.5,
   },
-  secondaryContainer: {
+  timerPill: {
+    marginTop: 12,
+    paddingHorizontal: 22,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.35)',
     alignItems: 'center',
-    marginTop: 8,
   },
   secondaryValue: {
-    fontSize: 36,
-    fontWeight: theme.typography.weights.semiBold,
+    fontSize: 30,
+    fontWeight: '700',
     color: theme.colors.text,
-    letterSpacing: -1,
+    letterSpacing: 1,
+    fontVariant: ['tabular-nums'],
   },
   secondaryLabel: {
-    fontSize: 14,
-    fontWeight: theme.typography.weights.medium,
+    fontSize: 11,
+    fontWeight: '600',
     color: theme.colors.textMuted,
     marginTop: 2,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
 });

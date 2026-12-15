@@ -10,17 +10,10 @@
  * Inspired by: Junior dev's guide + working reference implementation
  */
 
-import * as Location from 'expo-location';
-import { theme } from '../../styles/theme';
-import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { SplitTrackingService, type Split, type UnitSystem } from './SplitTrackingService';
 import { CustomAlertManager as CustomAlert } from '../../components/ui/CustomAlert';
-import {
-  startNativeWorkoutSession,
-  stopNativeWorkoutSession,
-} from './WorkoutSessionBridge';
 import TTSAnnouncementService from './TTSAnnouncementService';
 import { BatteryOptimizationService } from './BatteryOptimizationService';
 import {
@@ -29,11 +22,23 @@ import {
 } from 'expo-keep-awake';
 import {
   Audio,
-  InterruptionModeIOS,
   InterruptionModeAndroid,
 } from 'expo-av';
 import { gpsHealthMonitor, type GPSHealthStatus } from './GPSHealthMonitor';
 import { workoutRecovery } from './WorkoutRecovery';
+import {
+  aospLocationService,
+  type AospLocationObject,
+} from '../native/AospLocationService';
+import { spellboundNotificationService } from '../native/SpellboundNotificationService';
+import { filterIncomingAospLocations } from './SimpleRunTrackerTask';
+import {
+  formatPaceValue,
+  formatSpeedValue,
+  getActivityConfig,
+  normalizeMovementActivityType,
+  type MovementActivityType,
+} from '../../config/activities';
 
 // Storage keys
 // MEMORY-ONLY ARCHITECTURE: GPS points are NOT stored, only metrics for crash recovery
@@ -57,7 +62,7 @@ export interface GPSPoint {
 
 export interface RunSession {
   id: string;
-  activityType: 'running' | 'walking' | 'cycling' | 'hiking';
+  activityType: MovementActivityType;
   startTime: number;
   endTime?: number;
   distance: number; // meters
@@ -66,8 +71,12 @@ export interface RunSession {
   pauseCount: number;
   gpsPoints?: GPSPoint[]; // MEMORY-ONLY: Optional, only populated for route display during tracking
   presetDistance?: number; // Optional race preset distance in meters
-  splits?: Split[]; // Kilometer splits for running activities
-  elevationGain?: number; // Total elevation gain in meters
+  splits?: Split[]; // Activity-specific distance splits (1km foot/snow, 5km bike)
+  elevationGain?: number; // Total elevation gain D+ in meters
+  elevationLoss?: number; // Total elevation loss D- in meters
+  currentSpeedKmh?: number; // Live speed in km/h
+  avgSpeedKmh?: number; // Average speed in km/h
+  maxSpeedKmh?: number; // Peak speed in km/h
 }
 
 interface SessionState {
@@ -190,7 +199,7 @@ export class SimpleRunTracker {
 
   // Core state
   private sessionId: string | null = null;
-  private activityType: 'running' | 'walking' | 'cycling' | 'hiking' = 'running';
+  private activityType: MovementActivityType = 'running';
   private isTracking = false;
   private isPaused = false;
   private pauseCount = 0;
@@ -199,19 +208,28 @@ export class SimpleRunTracker {
   // Duration tracker (simple Date.now() calculation)
   private durationTracker = new SimpleDurationTracker();
 
-  // Split tracker (kilometer splits for running)
+  // Split tracker (1km for foot/snow, 5km for cycling disciplines)
   private splitTracker = new SplitTrackingService();
 
   // Start time
   private startTime: number = 0;
 
+  // Native AOSP location subscription & notification throttle
+  private locationUnsubscribe: (() => void) | null = null;
+  private lastNotificationUpdateMs: number = 0;
+
   // MEMORY-ONLY ARCHITECTURE: GPS points stored in memory only, never persisted
-  // Distance and elevation are calculated incrementally as points arrive
+  // Distance, elevation (D+/D-), and speed are calculated incrementally as points arrive
   private cachedGpsPoints: GPSPoint[] = []; // Only last 100 points for route display
   private lastGpsPoint: GPSPoint | null = null; // Last point for incremental distance
+  private lastFilteredPoint: GPSPoint | null = null; // Stage-1 filter reference
   private runningDistance: number = 0; // Incrementally calculated distance (meters)
-  private runningElevationGain: number = 0; // Incrementally calculated elevation gain (meters)
-  private lastAltitude: number | null = null; // Last valid altitude for incremental elevation
+  private runningElevationGain: number = 0; // Incrementally calculated D+ (meters)
+  private runningElevationLoss: number = 0; // Incrementally calculated D- (meters)
+  private altitudeWindow: number[] = []; // Moving-average window for GPS altitude smoothing
+  private lastSmoothedAltitude: number | null = null; // Smoothed altitude reference with hysteresis
+  private currentSpeedKmh: number = 0; // Smoothed live speed (km/h)
+  private maxSpeedKmh: number = 0; // Peak recorded speed (km/h)
 
   // Periodic metrics save for crash recovery (every 30 seconds)
   private metricsSaveInterval: NodeJS.Timeout | null = null;
@@ -240,7 +258,7 @@ export class SimpleRunTracker {
   //   batches (12-16s apart) during background operation. The old 15s value
   //   caused false-positive watchdog triggers on iOS, each costing ~100m of
   //   distance due to the recovery cycle overhead.
-  private readonly GPS_TIMEOUT_MS = Platform.OS === 'ios' ? 30000 : 15000;
+  private readonly GPS_TIMEOUT_MS = 15000;
   private readonly WATCHDOG_CHECK_MS = 5000; // Check every 5 seconds
 
   // Silent audio recording - keeps app alive in background (Android insurance)
@@ -274,7 +292,7 @@ export class SimpleRunTracker {
    * @param presetDistance - Optional race preset distance in meters (for auto-stop)
    */
   async startTracking(
-    activityType: 'running' | 'walking' | 'cycling' | 'hiking',
+    activityType: MovementActivityType,
     presetDistance?: number
   ): Promise<boolean> {
     // CRITICAL FIX: Guard against double-calls that would reset distance
@@ -285,9 +303,11 @@ export class SimpleRunTracker {
       return true; // Return true since we're already tracking
     }
 
+    const activityConfig = getActivityConfig(activityType);
+
     // INSTANT: Set state immediately (no await blocking)
-    this.sessionId = `run_${Date.now()}`;
-    this.activityType = activityType;
+    this.sessionId = `kratos_${activityConfig.id}_${Date.now()}`;
+    this.activityType = activityConfig.id;
     this.startTime = Date.now();
     this.isTracking = true;
     this.isPaused = false;
@@ -295,11 +315,17 @@ export class SimpleRunTracker {
     this.presetDistance = presetDistance || null;
 
     // MEMORY-ONLY ARCHITECTURE: Reset GPS state for new session
-    this.cachedGpsPoints = []; // Clear cache immediately
-    this.lastGpsPoint = null; // Reset last point
-    this.runningDistance = 0; // Reset incremental distance
-    this.runningElevationGain = 0; // Reset incremental elevation gain
-    this.lastAltitude = null; // Reset last altitude
+    this.cachedGpsPoints = [];
+    this.lastGpsPoint = null;
+    this.lastFilteredPoint = null;
+    this.runningDistance = 0;
+    this.runningElevationGain = 0;
+    this.runningElevationLoss = 0;
+    this.altitudeWindow = [];
+    this.lastSmoothedAltitude = null;
+    this.currentSpeedKmh = 0;
+    this.maxSpeedKmh = 0;
+    this.lastNotificationUpdateMs = 0;
 
     // Reset debug state for new session
     this.resetDebugState();
@@ -308,66 +334,55 @@ export class SimpleRunTracker {
     gpsHealthMonitor.reset();
     this.lastGPSHealthStatus = null;
 
-    // CRITICAL: Prevent Android from suspending the app (Doze Mode)
-    // Reference implementation uses this exact pattern - required for background GPS
     try {
       await activateKeepAwakeAsync('gps-tracking');
-      console.log('[SimpleRunTracker] 🔋 Keep-awake activated - Android Doze Mode prevented');
     } catch (error) {
       console.warn('[SimpleRunTracker] Keep-awake activation failed:', error);
-      // Continue anyway - tracking may still work
     }
 
-    // INSTANT: Start timer immediately (user sees 1, 2, 3... right away!)
+    // INSTANT: Start timer immediately
     this.durationTracker.start(this.startTime);
-    console.log(
-      '[SimpleRunTracker] ⏱️ INSTANT START - Stopwatch counting 1, 2, 3, 4, 5...'
+
+    // Enable split tracking for ALL movement activities using activity-specific interval
+    let unitSystem: UnitSystem = 'metric';
+    try {
+      const stored = await AsyncStorage.getItem(UNIT_PREFERENCE_KEY);
+      if (stored === 'imperial' || stored === 'metric') {
+        unitSystem = stored;
+      }
+    } catch {
+      // Default to metric
+    }
+    this.splitTracker.start(
+      this.startTime,
+      unitSystem,
+      activityConfig.splitIntervalMeters
     );
 
-    // Start split tracking for running activities
-    if (activityType === 'running') {
-      // Get unit preference for split intervals (1km vs 1 mile)
-      let unitSystem: UnitSystem = 'metric';
-      try {
-        const stored = await AsyncStorage.getItem(UNIT_PREFERENCE_KEY);
-        if (stored === 'imperial' || stored === 'metric') {
-          unitSystem = stored;
-        }
-      } catch (e) {
-        // Default to metric
-      }
-      this.splitTracker.start(this.startTime, unitSystem);
-      const intervalLabel = unitSystem === 'imperial' ? 'mile' : 'km';
-      console.log(`[SimpleRunTracker] 🏃 Split tracking enabled for running (${intervalLabel} splits)`);
-    }
+    // Ensure SpellboundOS-compatible notification channels exist & post interactive watch control card
+    spellboundNotificationService
+      .ensureReady()
+      .then(() => this.syncWatchControlNotification())
+      .catch(() => {});
 
-    if (presetDistance) {
-      console.log(
-        `[SimpleRunTracker] 🎯 Preset distance: ${(
-          presetDistance / 1000
-        ).toFixed(2)} km`
-      );
-    }
-
-    // Background tasks (don't block UI)
-    this.initializeGPS(activityType).catch((error) => {
-      console.error('[SimpleRunTracker] GPS initialization failed:', error);
-      // Timer still runs even if GPS fails!
+    // Background AOSP GPS initialization (non-blocking)
+    this.initializeGPS(this.activityType).catch((error) => {
+      console.error('[SimpleRunTracker] AOSP GPS initialization failed:', error);
     });
 
     // Start watchdog to detect and recover from GPS failures
     this.startWatchdog();
 
-    // MEMORY-ONLY ARCHITECTURE: Start periodic metrics save for crash recovery
+    // Start periodic metrics save for crash recovery
     this.startMetricsSave();
 
     // Start silent audio recording for extra Android background insurance
     this.startSilentAudio();
 
-    // Start WorkoutRecovery checkpointing (saves every 30 seconds for crash recovery)
+    // Start WorkoutRecovery checkpointing (saves every 30 seconds)
     workoutRecovery.startCheckpointing(
       this.sessionId!,
-      activityType as 'running' | 'walking' | 'cycling',
+      this.activityType,
       this.startTime,
       () => ({
         distance: this.runningDistance,
@@ -381,119 +396,105 @@ export class SimpleRunTracker {
   }
 
   /**
-   * Initialize GPS in background (non-blocking)
-   * Like reference implementation - GPS starts async
+   * Handle raw AOSP GPS batch from native LocationManager foreground service
    */
-  private async initializeGPS(
-    activityType: 'running' | 'walking' | 'cycling' | 'hiking'
-  ): Promise<void> {
+  private handleIncomingAospLocations(locations: AospLocationObject[]): void {
+    if (!this.isTracking || this.isPaused || locations.length === 0) return;
+
+    // Heartbeat for watchdog
+    AsyncStorage.setItem('@runstr:last_gps_time', Date.now().toString()).catch(() => {});
+
+    const { validPoints, lastValidPoint } = filterIncomingAospLocations(
+      locations,
+      this.activityType,
+      this.lastFilteredPoint
+    );
+    if (lastValidPoint) {
+      this.lastFilteredPoint = lastValidPoint;
+    }
+    if (validPoints.length === 0) return;
+
+    this.appendGpsPointsToCache(validPoints);
+    this.incrementPointsReceived(
+      validPoints.length,
+      validPoints[validPoints.length - 1]?.accuracy
+    );
+    this.resetGPSRestartCounter();
+  }
+
+  /**
+   * Subscribe to native AOSP LocationManager stream and drain any buffered background points
+   */
+  private attachNativeLocationListener(): void {
+    if (this.locationUnsubscribe) {
+      this.locationUnsubscribe();
+      this.locationUnsubscribe = null;
+    }
+    this.locationUnsubscribe = aospLocationService.subscribe((loc) => {
+      this.handleIncomingAospLocations([loc]);
+    });
+  }
+
+  /**
+   * Drain GPS points buffered by the native foreground service while JS was backgrounded
+   */
+  async syncBufferedLocations(): Promise<void> {
+    if (!this.isTracking) return;
     try {
-      console.log(`[SimpleRunTracker] Initializing GPS for ${activityType}...`);
-
-      // === DIAGNOSTIC LOGGING FOR ANDROID GPS ISSUES ===
-      // Log platform info to help debug device-specific failures
-      console.log(`[GPS-DIAG] Platform: ${Platform.OS}`);
-      if (Platform.OS === 'android') {
-        console.log(`[GPS-DIAG] Android API Level: ${Platform.Version}`);
+      const buffered = await aospLocationService.drainBufferedLocations();
+      if (buffered.length > 0) {
+        this.handleIncomingAospLocations(buffered);
       }
+    } catch (error) {
+      console.warn('[SimpleRunTracker] Failed to drain buffered AOSP locations:', error);
+    }
+  }
 
-      // Check and log permission status
-      const foregroundPerm = await Location.getForegroundPermissionsAsync();
-      const backgroundPerm = await Location.getBackgroundPermissionsAsync();
-      console.log(`[GPS-DIAG] Foreground permission: ${foregroundPerm.status}`);
-      console.log(`[GPS-DIAG] Background permission: ${backgroundPerm.status}`);
+  /**
+   * Initialize pure AOSP GPS in background (zero Google Play Services)
+   */
+  private async initializeGPS(activityType: MovementActivityType): Promise<void> {
+    try {
+      const activity = getActivityConfig(activityType);
+      console.log(`[SimpleRunTracker] Initializing AOSP GPS for ${activity.label}...`);
 
-      // Android 12+: Check if precise location was granted
-      if (Platform.OS === 'android' && (Platform.Version as number) >= 31) {
-        const accuracy = (foregroundPerm as any).accuracy;
-        console.log(
-          `[GPS-DIAG] Location accuracy: ${accuracy || 'full (default)'}`
-        );
-        if (accuracy === 'coarse') {
-          console.warn(
-            '[GPS-DIAG] ⚠️ APPROXIMATE location only - GPS tracking will be inaccurate!'
-          );
-        }
-      }
-      // === END DIAGNOSTIC LOGGING ===
+      const fgGranted = await aospLocationService.hasForegroundPermission();
+      const bgGranted = await aospLocationService.hasBackgroundPermission();
+      console.log(`[GPS-DIAG] AOSP permissions — fg: ${fgGranted}, bg: ${bgGranted}`);
 
-      // Android: Request battery optimization exemption FIRST (CRITICAL!)
-      // Without this, Android will kill the background location service after ~30 seconds
-      // when user switches to another app (like Spotify)
-      // Only prompt if not already exempted (prevents re-prompting after user handled it)
       if (Platform.OS === 'android') {
         try {
           const batteryService = BatteryOptimizationService.getInstance();
           const batteryStatus = await batteryService.checkBatteryOptimizationStatus();
           if (!batteryStatus.exempted) {
             await batteryService.requestBatteryOptimizationExemption();
-            console.log('[SimpleRunTracker] Battery optimization exemption requested');
-          } else {
-            console.log('[SimpleRunTracker] Battery optimization already exempted, skipping prompt');
           }
         } catch (e) {
           console.warn('[SimpleRunTracker] Battery optimization request failed:', e);
-          // Continue anyway - tracking may work if user already exempted app
         }
       }
 
-      // iOS: Start native HKWorkoutSession FIRST (signals active workout to iOS)
-      // This grants unlimited background location tracking privileges
-      // Android: No-op (background tracking already works)
-      // DISABLED: Native workout session requires RUNSTRWorkoutBridge.m/swift native modules
-      // which are not yet implemented. Commenting out to prevent crashes on real devices.
-      // Note: This means iOS background tracking may be limited to ~30 minutes.
-      // await startNativeWorkoutSession(activityType);
-      console.log(
-        '[SimpleRunTracker] Native workout session disabled - using standard background tracking'
-      );
-
-      // Clean up any existing GPS watchers
-      const isAlreadyRunning = await Location.hasStartedLocationUpdatesAsync(
-        SIMPLE_TRACKER_TASK
-      );
-      if (isAlreadyRunning) {
-        console.log('[SimpleRunTracker] Cleaning up previous GPS session...');
-        await Location.stopLocationUpdatesAsync(SIMPLE_TRACKER_TASK);
+      if (await aospLocationService.isTracking()) {
+        await aospLocationService.stopTracking();
       }
 
-      // MEMORY-ONLY ARCHITECTURE: Clear previous session data
       await AsyncStorage.removeItem(LAST_GPS_POINT_KEY);
       await AsyncStorage.removeItem(ACTIVE_METRICS_KEY);
       await AsyncStorage.removeItem(SESSION_STATE_KEY);
-
-      // Save fresh session state
       await this.saveSessionState();
 
-      // Start GPS tracking (background operation)
-      // CRITICAL CONFIG: These options prevent Android from batching/killing GPS updates
-      await Location.startLocationUpdatesAsync(SIMPLE_TRACKER_TASK, {
-        accuracy: Location.Accuracy.BestForNavigation,
-        timeInterval: 3000, // 3 seconds (backup time-based polling)
-        distanceInterval: 5, // 5 meters
-        deferredUpdatesInterval: 0, // Don't batch updates - send immediately
-        deferredUpdatesDistance: 0, // Don't batch updates - send immediately
-        foregroundService: {
-          notificationTitle: 'RUNSTR Active',
-          notificationBody: 'Tracking your workout...',
-          notificationColor: theme.colors.primary,
-          // CRITICAL: Android 8.0+ requires notification channel for foreground services
-          // Samsung/GrapheneOS kill services without valid channels after ~5 minutes
-          notificationChannelId: 'runstr-gps-tracking',
-          notificationChannelName: 'GPS Tracking',
-          notificationChannelDescription: 'Shows active workout tracking status',
-          notificationId: 123456, // Fixed ID prevents duplicate notifications
-          killServiceOnDestroy: false, // CRITICAL: Keep service alive when app killed
-        } as any,
-        pausesUpdatesAutomatically: false,
-        activityType: Location.ActivityType.Fitness,
-        showsBackgroundLocationIndicator: true,
+      this.attachNativeLocationListener();
+
+      await aospLocationService.startTracking({
+        timeInterval: activity.gps.timeIntervalMs,
+        distanceInterval: activity.gps.distanceIntervalM,
+        notificationTitle: `Kratos — ${activity.label}`,
+        notificationBody: 'Tracking via AOSP GPS...',
       });
 
-      console.log('[SimpleRunTracker] ✅ GPS tracking started');
+      console.log('[SimpleRunTracker] ✅ AOSP GPS foreground service started');
     } catch (error) {
-      console.error('[SimpleRunTracker] GPS initialization error:', error);
-      // Timer keeps running even if GPS fails!
+      console.error('[SimpleRunTracker] AOSP GPS initialization error:', error);
     }
   }
 
@@ -514,6 +515,7 @@ export class SimpleRunTracker {
 
     // Update session state
     await this.saveSessionState();
+    this.syncWatchControlNotification();
 
     console.log('[SimpleRunTracker] Paused');
   }
@@ -534,8 +536,91 @@ export class SimpleRunTracker {
 
     // Update session state
     await this.saveSessionState();
+    this.syncWatchControlNotification();
 
     console.log('[SimpleRunTracker] Resumed');
+  }
+
+  /**
+   * Mark a manual lap (can be triggered from phone TrackerControls or SpellboundOS watch action)
+   */
+  recordManualLap(): { lapNumber: number; distanceMeters: number; durationSec: number } | null {
+    if (!this.isTracking) return null;
+    const elapsedSec = this.durationTracker.getDuration();
+    const existingSplits = this.splitTracker.getSplits();
+    const lapNumber = existingSplits.length + 1;
+    const unitSystem = this.splitTracker.getUnitSystem();
+    const unitLabel = unitSystem === 'imperial' ? 'mi' : 'km';
+    const distUnits =
+      unitSystem === 'imperial'
+        ? (this.runningDistance / 1609.34).toFixed(2)
+        : (this.runningDistance / 1000).toFixed(2);
+    const activityConfig = getActivityConfig(this.activityType);
+    const avgSpeedKmh =
+      this.runningDistance > 0 && elapsedSec > 0
+        ? (this.runningDistance / elapsedSec) * 3.6
+        : 0;
+    const primaryMetricText =
+      activityConfig.primaryMetric === 'speed'
+        ? `${formatSpeedValue(avgSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`
+        : `${formatPaceValue(this.runningDistance > 0 ? (elapsedSec / this.runningDistance) * 1000 : 0, unitSystem)}/${unitLabel}`;
+
+    spellboundNotificationService
+      .notifySplitMilestone({
+        activityLabel: activityConfig.label,
+        splitNumber: lapNumber,
+        splitDistanceLabel: `Lap ${lapNumber} (${distUnits} ${unitLabel})`,
+        primaryMetricText,
+        elevationGainMeters: Math.round(this.runningElevationGain),
+      })
+      .catch(() => {});
+
+    this.syncWatchControlNotification();
+    return {
+      lapNumber,
+      distanceMeters: this.runningDistance,
+      durationSec: elapsedSec,
+    };
+  }
+
+  /**
+   * Sync the interactive non-ongoing SpellboundOS Watch Control Card in-place
+   */
+  private syncWatchControlNotification(): void {
+    if (!this.isTracking) return;
+    const activityConfig = getActivityConfig(this.activityType);
+    const unitSystem = this.splitTracker.getUnitSystem();
+    const duration = this.durationTracker.getDuration();
+    const distText =
+      unitSystem === 'imperial'
+        ? `${((this.runningDistance / 1000) * 0.621371).toFixed(2)} mi`
+        : `${(this.runningDistance / 1000).toFixed(2)} km`;
+    const hrs = Math.floor(duration / 3600);
+    const mins = Math.floor((duration % 3600) / 60);
+    const secs = Math.floor(duration % 60);
+    const durText =
+      hrs > 0
+        ? `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${mins}:${String(secs).padStart(2, '0')}`;
+    const avgSpeedKmh =
+      this.runningDistance > 0 && duration > 0
+        ? (this.runningDistance / duration) * 3.6
+        : 0;
+    const primaryMetricText =
+      activityConfig.primaryMetric === 'speed'
+        ? `${formatSpeedValue(avgSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`
+        : `${formatPaceValue(this.runningDistance > 0 ? (duration / this.runningDistance) * 1000 : 0, unitSystem)}/${unitSystem === 'imperial' ? 'mi' : 'km'}`;
+
+    spellboundNotificationService
+      .syncWatchControlCard({
+        activityLabel: activityConfig.label,
+        distanceText: distText,
+        durationText: durText,
+        primaryMetricText,
+        isPaused: this.isPaused,
+        elevationGainMeters: Math.round(this.runningElevationGain),
+      })
+      .catch(() => {});
   }
 
   /**
@@ -562,16 +647,22 @@ export class SimpleRunTracker {
     // Stop silent audio recording
     await this.stopSilentAudio();
 
-    // Stop GPS
+    // Drain any buffered native AOSP GPS points before stopping
+    await this.syncBufferedLocations();
+
+    // Unsubscribe JS listener
+    if (this.locationUnsubscribe) {
+      this.locationUnsubscribe();
+      this.locationUnsubscribe = null;
+    }
+
+    // Stop AOSP GPS foreground service
     try {
-      const isRunning = await Location.hasStartedLocationUpdatesAsync(
-        SIMPLE_TRACKER_TASK
-      );
-      if (isRunning) {
-        await Location.stopLocationUpdatesAsync(SIMPLE_TRACKER_TASK);
+      if (await aospLocationService.isTracking()) {
+        await aospLocationService.stopTracking();
       }
     } catch (error) {
-      console.error('[SimpleRunTracker] Error stopping GPS:', error);
+      console.error('[SimpleRunTracker] Error stopping AOSP GPS:', error);
     }
 
     // Allow device to sleep again (release keep-awake)
@@ -585,39 +676,68 @@ export class SimpleRunTracker {
     // Stop duration tracker
     this.durationTracker.stop();
 
-    // iOS: Stop native HKWorkoutSession
-    // Android: No-op
-    await stopNativeWorkoutSession();
-
-    // MEMORY-ONLY ARCHITECTURE: Use incrementally calculated values (already computed)
+    // MEMORY-ONLY ARCHITECTURE: Use incrementally calculated values
     const distance = this.runningDistance;
+    const duration = this.durationTracker.getDuration();
     const elevationGain = Math.round(this.runningElevationGain);
+    const elevationLoss = Math.round(this.runningElevationLoss);
+    const avgSpeedKmh =
+      distance > 0 && duration > 0 ? (distance / duration) * 3.6 : 0;
+    const maxSpeedKmh = Math.max(this.maxSpeedKmh, avgSpeedKmh);
+    const splits = this.splitTracker.getSplits();
+    const completedActivity = getActivityConfig(this.activityType);
 
-    // Get splits for running activities
-    const splits =
-      this.activityType === 'running'
-        ? this.splitTracker.getSplits()
-        : undefined;
-
-    // Create final session (NO gpsPoints array - memory-only architecture)
     const session: RunSession = {
-      id: this.sessionId || `run_${Date.now()}`,
+      id: this.sessionId || `kratos_${this.activityType}_${Date.now()}`,
       activityType: this.activityType,
       startTime: this.startTime,
       endTime: Date.now(),
       distance,
-      duration: this.durationTracker.getDuration(),
+      duration,
       pausedDuration: this.durationTracker.getTotalPausedTime(),
       pauseCount: this.pauseCount,
-      // gpsPoints NOT included - memory-only architecture
       presetDistance: this.presetDistance || undefined,
-      splits,
+      splits: splits.length > 0 ? splits : undefined,
       elevationGain,
+      elevationLoss,
+      currentSpeedKmh: 0,
+      avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
+      maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
     };
 
-    console.log(
-      `[SimpleRunTracker] ✅ Splits recorded: ${splits?.length || 0} km markers`
-    );
+    // Dismiss active SpellboundOS watch control card before posting summary
+    spellboundNotificationService.clearWatchControlCard().catch(() => {});
+
+    // Post discrete non-ongoing summary notification for SpellboundFit -> SpellboundOS
+    if (distance >= 50 || duration >= 30) {
+      const unitSystem = this.splitTracker.getUnitSystem();
+      const distText =
+        unitSystem === 'imperial'
+          ? `${((distance / 1000) * 0.621371).toFixed(2)} mi`
+          : `${(distance / 1000).toFixed(2)} km`;
+      const hrs = Math.floor(duration / 3600);
+      const mins = Math.floor((duration % 3600) / 60);
+      const secs = Math.floor(duration % 60);
+      const durText =
+        hrs > 0
+          ? `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+          : `${mins}:${String(secs).padStart(2, '0')}`;
+      const primaryMetricText =
+        completedActivity.primaryMetric === 'speed'
+          ? `${formatSpeedValue(avgSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`
+          : `${formatPaceValue(distance > 0 ? (duration / distance) * 1000 : 0, unitSystem)}/${unitSystem === 'imperial' ? 'mi' : 'km'}`;
+
+      spellboundNotificationService
+        .notifyWorkoutCompleted({
+          activityLabel: completedActivity.label,
+          distanceText: distText,
+          durationText: durText,
+          primaryMetricText,
+          elevationGainMeters: elevationGain,
+          workoutId: session.id,
+        })
+        .catch(() => {});
+    }
 
     // Reset ALL state to prevent corruption between sessions
     this.isTracking = false;
@@ -629,9 +749,14 @@ export class SimpleRunTracker {
     // MEMORY-ONLY ARCHITECTURE: Reset GPS state
     this.cachedGpsPoints = [];
     this.lastGpsPoint = null;
+    this.lastFilteredPoint = null;
     this.runningDistance = 0;
     this.runningElevationGain = 0;
-    this.lastAltitude = null;
+    this.runningElevationLoss = 0;
+    this.altitudeWindow = [];
+    this.lastSmoothedAltitude = null;
+    this.currentSpeedKmh = 0;
+    this.maxSpeedKmh = 0;
     this.lastGPSUpdate = Date.now();
 
     // Reset GPS recovery state
@@ -669,27 +794,31 @@ export class SimpleRunTracker {
       return null;
     }
 
-    // MEMORY-ONLY: Use pre-calculated running values (instant, no recalculation)
     const elevationGain = Math.round(this.runningElevationGain);
-
-    // Get splits for running activities
-    const splits =
-      this.activityType === 'running'
-        ? this.splitTracker.getSplits()
-        : undefined;
+    const elevationLoss = Math.round(this.runningElevationLoss);
+    const duration = this.durationTracker.getDuration();
+    const avgSpeedKmh =
+      this.runningDistance > 0 && duration > 0
+        ? (this.runningDistance / duration) * 3.6
+        : 0;
+    const splits = this.splitTracker.getSplits();
 
     return {
-      id: this.sessionId || `run_${Date.now()}`,
+      id: this.sessionId || `kratos_${this.activityType}_${Date.now()}`,
       activityType: this.activityType,
       startTime: this.startTime,
-      distance: this.runningDistance, // Use incrementally calculated distance
-      duration: this.durationTracker.getDuration(),
+      distance: this.runningDistance,
+      duration,
       pausedDuration: this.durationTracker.getTotalPausedTime(),
       pauseCount: this.pauseCount,
-      gpsPoints: this.cachedGpsPoints.slice(-100), // Last 100 points for route display only
+      gpsPoints: this.cachedGpsPoints.slice(-100),
       presetDistance: this.presetDistance || undefined,
       splits,
       elevationGain,
+      elevationLoss,
+      currentSpeedKmh: Number(this.currentSpeedKmh.toFixed(1)),
+      avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
+      maxSpeedKmh: Number(this.maxSpeedKmh.toFixed(1)),
     };
   }
 
@@ -819,50 +948,78 @@ export class SimpleRunTracker {
       }
     }
 
-    // MEMORY-ONLY ARCHITECTURE: Calculate incremental distance for each point
+    // MEMORY-ONLY ARCHITECTURE: Calculate incremental distance & speed for each point
+    const activityConfig = getActivityConfig(this.activityType);
     for (const point of points) {
       if (this.lastGpsPoint) {
         const increment = this.haversineDistance(this.lastGpsPoint, point);
+        const dtSec = (point.timestamp - this.lastGpsPoint.timestamp) / 1000;
 
-        // Movement threshold (0.5m min - filter jitter)
-        // Note: Teleport filtering already done in Stage 1 (SimpleRunTrackerTask)
-        // Removed redundant < 100m check that caused 85% data loss on Android 16
-        // due to threshold mismatch (Stage 1 accepts ≤100m, Stage 2 rejected ≥100m)
-        if (increment >= 0.5) {
+        if (increment >= activityConfig.gps.minDistance) {
           this.runningDistance += increment;
+        }
+
+        // Update live & max speed (prefer GNSS Doppler speed when available)
+        const rawSpeedMs =
+          point.speed !== undefined && point.speed >= 0
+            ? point.speed
+            : dtSec > 0.5
+            ? increment / dtSec
+            : 0;
+        if (rawSpeedMs >= 0 && rawSpeedMs <= activityConfig.gps.maxSpeed) {
+          const sampleKmh = rawSpeedMs * 3.6;
+          // Exponential moving average for smooth live readout
+          this.currentSpeedKmh =
+            this.currentSpeedKmh === 0
+              ? sampleKmh
+              : this.currentSpeedKmh * 0.65 + sampleKmh * 0.35;
+          if (sampleKmh > this.maxSpeedKmh && sampleKmh < activityConfig.gps.maxSpeed * 3.6) {
+            this.maxSpeedKmh = sampleKmh;
+          }
         }
       }
       this.lastGpsPoint = point;
     }
 
-    // MEMORY-ONLY ARCHITECTURE: Calculate incremental elevation gain for each point
+    // MEMORY-ONLY ARCHITECTURE: Smoothed elevation gain (D+) & loss (D-) with hysteresis
+    // 5-sample moving average + 3m deadband suppresses raw GPS altitude oscillation
+    // essential for trail running, hiking, cycling, and ski touring.
+    const ALT_WINDOW_SIZE = 5;
+    const ALT_HYSTERESIS_M = 3.0;
     for (const point of points) {
-      if (point.altitude !== undefined && point.altitude !== null) {
-        if (this.lastAltitude !== null) {
-          const delta = point.altitude - this.lastAltitude;
-          // Only count gains > 2m to filter GPS altitude noise (matches existing threshold)
-          if (delta > 2) {
+      if (point.altitude !== undefined && point.altitude !== null && Number.isFinite(point.altitude)) {
+        this.altitudeWindow.push(point.altitude);
+        if (this.altitudeWindow.length > ALT_WINDOW_SIZE) {
+          this.altitudeWindow.shift();
+        }
+        const smoothedAlt =
+          this.altitudeWindow.reduce((sum, v) => sum + v, 0) /
+          this.altitudeWindow.length;
+
+        if (this.lastSmoothedAltitude === null) {
+          this.lastSmoothedAltitude = smoothedAlt;
+        } else {
+          const delta = smoothedAlt - this.lastSmoothedAltitude;
+          if (delta >= ALT_HYSTERESIS_M) {
             this.runningElevationGain += delta;
+            this.lastSmoothedAltitude = smoothedAlt;
+          } else if (delta <= -ALT_HYSTERESIS_M) {
+            this.runningElevationLoss += Math.abs(delta);
+            this.lastSmoothedAltitude = smoothedAlt;
           }
         }
-        this.lastAltitude = point.altitude;
       }
     }
 
     // Keep only last 100 points for route display (not full history)
-    // MEMORY FIX: Optimize array handling to reduce allocations during long workouts
-    // For 60+ min workouts with 3-second intervals, this prevents 1,200+ array reallocations
     const MAX_CACHED_POINTS = 100;
     const newLength = this.cachedGpsPoints.length + points.length;
 
     if (newLength <= MAX_CACHED_POINTS) {
-      // Simple case: just push, no trimming needed
       this.cachedGpsPoints.push(...points);
     } else if (points.length >= MAX_CACHED_POINTS) {
-      // New points alone exceed limit, just keep newest
       this.cachedGpsPoints = points.slice(-MAX_CACHED_POINTS);
     } else {
-      // Need to trim old points before adding new ones
       const keepFromOld = MAX_CACHED_POINTS - points.length;
       this.cachedGpsPoints = [
         ...this.cachedGpsPoints.slice(-keepFromOld),
@@ -870,31 +1027,63 @@ export class SimpleRunTracker {
       ];
     }
 
-    // Update split tracker for running activities
-    if (this.activityType === 'running') {
-      const currentDuration = this.durationTracker.getDuration();
-      const pausedDuration = this.durationTracker.getTotalPausedTime() * 1000;
+    // Update split tracker for ALL movement sports (1km foot/snow, 5km bike)
+    const currentDuration = this.durationTracker.getDuration();
+    const pausedDuration = this.durationTracker.getTotalPausedTime() * 1000;
 
-      const newSplit = this.splitTracker.update(
-        this.runningDistance,
-        currentDuration,
-        pausedDuration
+    const newSplit = this.splitTracker.update(
+      this.runningDistance,
+      currentDuration,
+      pausedDuration
+    );
+
+    if (newSplit) {
+      const unitSystem = this.splitTracker.getUnitSystem();
+      const unitLabel = unitSystem === 'imperial' ? 'mi' : 'km';
+      const intervalUnits = Number(
+        (
+          this.splitTracker.getSplitIntervalMeters() /
+          (unitSystem === 'imperial' ? 1609 : 1000)
+        ).toFixed(1)
       );
+      const splitSpeedKmh =
+        newSplit.pace > 0 ? 3600 / newSplit.pace : 0;
+      const primaryMetricText =
+        activityConfig.primaryMetric === 'speed'
+          ? `${formatSpeedValue(splitSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`
+          : `${formatPaceValue(newSplit.pace, unitSystem)}/${unitLabel}`;
 
-      if (newSplit) {
-        const unitLabel = this.splitTracker.getUnitSystem() === 'imperial' ? 'mi' : 'km';
-        console.log(
-          `[SimpleRunTracker] 🏃 Split ${
-            newSplit.number
-          }: ${this.splitTracker.formatSplitTime(
-            newSplit.splitTime
-          )} (${this.splitTracker.formatPace(newSplit.pace)}/${unitLabel})`
-        );
+      // Mirror discrete non-ongoing split alert to SpellboundFit -> SpellboundOS
+      spellboundNotificationService
+        .notifySplitMilestone({
+          activityLabel: activityConfig.label,
+          splitNumber: newSplit.number,
+          splitDistanceLabel: `${(newSplit.number * intervalUnits).toFixed(0)} ${unitLabel}`,
+          primaryMetricText,
+          elevationGainMeters: Math.round(this.runningElevationGain),
+        })
+        .catch(() => {});
+      this.syncWatchControlNotification();
 
-        TTSAnnouncementService.announceSplit(newSplit).catch((err) => {
-          console.error('[SimpleRunTracker] Failed to announce split:', err);
-        });
-      }
+      TTSAnnouncementService.announceSplit(newSplit).catch((err) => {
+        console.error('[SimpleRunTracker] Failed to announce split:', err);
+      });
+    }
+
+    // Throttled update of local ongoing foreground notification (silent; ignored by watch)
+    if (now - this.lastNotificationUpdateMs >= 10000) {
+      this.lastNotificationUpdateMs = now;
+      const distKm = (this.runningDistance / 1000).toFixed(2);
+      const elevStr =
+        this.runningElevationGain >= 5
+          ? ` • +${Math.round(this.runningElevationGain)}m`
+          : '';
+      aospLocationService
+        .updateNotification(
+          `Kratos — ${activityConfig.label}`,
+          `${distKm} km${elevStr}`
+        )
+        .catch(() => {});
     }
 
     // Check for auto-stop (preset distance reached)
@@ -949,8 +1138,10 @@ export class SimpleRunTracker {
       const metrics = {
         distance: this.runningDistance,
         elevationGain: this.runningElevationGain,
+        elevationLoss: this.runningElevationLoss,
+        maxSpeedKmh: this.maxSpeedKmh,
         duration: this.durationTracker.getDuration(),
-        splits: this.activityType === 'running' ? this.splitTracker.getSplits() : [],
+        splits: this.splitTracker.getSplits(),
         pauseCount: this.pauseCount,
         timestamp: Date.now(),
       };
@@ -1179,42 +1370,23 @@ export class SimpleRunTracker {
    * - SESSION_STATE_KEY (so background task knows session is still active)
    * - ACTIVE_METRICS_KEY (crash recovery metrics)
    */
-  private async restartGPSOnly(_activityType: string): Promise<void> {
-    // Clean up any existing GPS watchers
-    const isAlreadyRunning = await Location.hasStartedLocationUpdatesAsync(
-      SIMPLE_TRACKER_TASK
-    );
-    if (isAlreadyRunning) {
-      console.log('[SimpleRunTracker] Cleaning up previous GPS session...');
-      await Location.stopLocationUpdatesAsync(SIMPLE_TRACKER_TASK);
+  private async restartGPSOnly(activityType: string): Promise<void> {
+    const activity = getActivityConfig(activityType);
+    if (await aospLocationService.isTracking()) {
+      await aospLocationService.stopTracking();
     }
 
-    // Brief pause before restarting (allow OS to release resources)
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 400));
 
-    // Restart GPS tracking with same config as initializeGPS
-    await Location.startLocationUpdatesAsync(SIMPLE_TRACKER_TASK, {
-      accuracy: Location.Accuracy.BestForNavigation,
-      timeInterval: 3000,
-      distanceInterval: 5,
-      deferredUpdatesInterval: 0,
-      deferredUpdatesDistance: 0,
-      foregroundService: {
-        notificationTitle: 'RUNSTR Active',
-        notificationBody: 'Tracking your workout...',
-        notificationColor: theme.colors.primary,
-        notificationChannelId: 'runstr-gps-tracking',
-        notificationChannelName: 'GPS Tracking',
-        notificationChannelDescription: 'Shows active workout tracking status',
-        notificationId: 123456,
-        killServiceOnDestroy: false,
-      } as any,
-      pausesUpdatesAutomatically: false,
-      activityType: Location.ActivityType.Fitness,
-      showsBackgroundLocationIndicator: true,
+    this.attachNativeLocationListener();
+    await aospLocationService.startTracking({
+      timeInterval: activity.gps.timeIntervalMs,
+      distanceInterval: activity.gps.distanceIntervalM,
+      notificationTitle: `Kratos — ${activity.label}`,
+      notificationBody: 'Tracking via AOSP GPS...',
     });
 
-    console.log('[SimpleRunTracker] ✅ GPS restarted (state preserved)');
+    console.log('[SimpleRunTracker] ✅ AOSP GPS restarted (state preserved)');
   }
 
   /**
@@ -1286,11 +1458,9 @@ export class SimpleRunTracker {
     if (Platform.OS !== 'android') return;
 
     try {
-      // Configure audio session for background playback
+      // Configure audio session for background playback (Android-only)
       await Audio.setAudioModeAsync({
         staysActiveInBackground: true,
-        playsInSilentModeIOS: true,
-        interruptionModeIOS: InterruptionModeIOS.MixWithOthers,
         interruptionModeAndroid: InterruptionModeAndroid.DoNotMix,
         shouldDuckAndroid: false,
       });
@@ -1357,10 +1527,8 @@ export class SimpleRunTracker {
 
       // Restore session data
       this.sessionId = sessionState.sessionId;
-      this.activityType = sessionState.activityType as
-        | 'running'
-        | 'walking'
-        | 'cycling';
+      this.activityType =
+        normalizeMovementActivityType(sessionState.activityType) ?? 'running';
       this.isTracking = sessionState.isTracking;
       this.isPaused = sessionState.isPaused;
       this.startTime = sessionState.startTime;
@@ -1381,50 +1549,32 @@ export class SimpleRunTracker {
           const metrics = JSON.parse(metricsStr);
           this.runningDistance = metrics.distance || 0;
           this.runningElevationGain = metrics.elevationGain || 0;
+          this.runningElevationLoss = metrics.elevationLoss || 0;
+          this.maxSpeedKmh = metrics.maxSpeedKmh || 0;
           this.pauseCount = metrics.pauseCount || this.pauseCount;
 
-          // Restore splits if available
-          if (metrics.splits && this.activityType === 'running') {
+          if (metrics.splits) {
             this.splitTracker.restoreSplits(metrics.splits);
           }
-
-          console.log(
-            `[SimpleRunTracker] 📊 Restored metrics: ${(
-              this.runningDistance / 1000
-            ).toFixed(2)} km, ${Math.round(this.runningElevationGain)}m elevation`
-          );
         }
       } catch (metricsError) {
         console.warn('[SimpleRunTracker] Could not restore metrics:', metricsError);
       }
 
-      // Reset GPS state fresh (no coordinates to restore - memory-only)
-      // Note: lastAltitude reset to null means first new GPS point won't add elevation delta
-      // This is correct behavior - we don't know altitude change during crash recovery gap
       this.cachedGpsPoints = [];
       this.lastGpsPoint = null;
-      this.lastAltitude = null;
+      this.lastFilteredPoint = null;
+      this.altitudeWindow = [];
+      this.lastSmoothedAltitude = null;
 
-      // Restart GPS tracking if session was active
+      // Restart or reattach AOSP GPS tracking if session was active
       if (this.isTracking && !this.isPaused) {
-        console.log(
-          '[SimpleRunTracker] 🔄 Restarting GPS tracking for restored session...'
-        );
-
-        // Check if task is already running
-        const isTaskRunning = await TaskManager.isTaskRegisteredAsync(
-          SIMPLE_TRACKER_TASK
-        );
-
-        if (!isTaskRunning) {
-          // Use restartGPSOnly to preserve AsyncStorage state (session, metrics, last GPS point)
-          // initializeGPS() would clear these keys, causing distance loss and race conditions
+        const isNativeRunning = await aospLocationService.isTracking();
+        if (!isNativeRunning) {
           await this.restartGPSOnly(this.activityType);
-          console.log(
-            '[SimpleRunTracker] ✅ GPS tracking restarted successfully'
-          );
         } else {
-          console.log('[SimpleRunTracker] ℹ️ GPS task already running');
+          this.attachNativeLocationListener();
+          await this.syncBufferedLocations();
         }
 
         // Update last GPS update time to prevent immediate failure detection
@@ -1479,7 +1629,7 @@ export class SimpleRunTracker {
       distance: number;
       duration: number;
       pausedDuration: number;
-      activityType: 'running' | 'walking' | 'cycling' | 'hiking';
+      activityType: MovementActivityType;
     };
   }> {
     // Don't recover if already tracking
@@ -1566,26 +1716,27 @@ export class SimpleRunTracker {
       gpsHealthMonitor.reset();
       this.lastGPSHealthStatus = null;
 
-      // Restore split tracking for running activities
-      if (this.activityType === 'running') {
-        // Get unit preference for split intervals
-        let unitSystem: UnitSystem = 'metric';
-        try {
-          const stored = await AsyncStorage.getItem(UNIT_PREFERENCE_KEY);
-          if (stored === 'imperial' || stored === 'metric') {
-            unitSystem = stored;
-          }
-        } catch (e) {
-          // Default to metric
+      // Restore split tracking for any movement activity
+      const activityConfig = getActivityConfig(this.activityType);
+      let unitSystem: UnitSystem = 'metric';
+      try {
+        const stored = await AsyncStorage.getItem(UNIT_PREFERENCE_KEY);
+        if (stored === 'imperial' || stored === 'metric') {
+          unitSystem = stored;
         }
-        this.splitTracker.start(checkpoint.startTime, unitSystem);
-        // Update split tracker to current distance
-        this.splitTracker.update(
-          checkpoint.distance,
-          checkpoint.duration,
-          checkpoint.pausedDuration * 1000
-        );
+      } catch {
+        // Default to metric
       }
+      this.splitTracker.start(
+        checkpoint.startTime,
+        unitSystem,
+        activityConfig.splitIntervalMeters
+      );
+      this.splitTracker.update(
+        checkpoint.distance,
+        checkpoint.duration,
+        checkpoint.pausedDuration * 1000
+      );
 
       // Start GPS tracking (use restartGPSOnly to preserve AsyncStorage state)
       await this.restartGPSOnly(this.activityType);
@@ -1674,14 +1825,12 @@ export class SimpleRunTracker {
     cachedPointsCount: number;
     lastGPSError: string | null;
   }> {
-    // Check location subscription status
+    // Check AOSP GPS foreground service status
     let subscriptionActive = false;
     try {
-      subscriptionActive = await Location.hasStartedLocationUpdatesAsync(
-        SIMPLE_TRACKER_TASK
-      );
-    } catch (e) {
-      // Ignore - subscription check failed
+      subscriptionActive = await aospLocationService.isTracking();
+    } catch {
+      // Ignore
     }
 
     // Read TaskManager heartbeat from AsyncStorage

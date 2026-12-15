@@ -8,9 +8,7 @@ import { registerRootComponent } from 'expo';
 import { LogBox } from 'react-native';
 import App from './src/App';
 
-// Register background location task BEFORE app initialization
-// This ensures TaskManager knows about the background task on both iOS and Android
-import './src/services/activity/SimpleRunTrackerTask'; // Unified tracker for all activities
+// AOSP GPS tracking runs through KratosLocationForegroundService (zero Play Services / TaskManager)
 
 /**
  * Global error handlers to prevent white screen crashes

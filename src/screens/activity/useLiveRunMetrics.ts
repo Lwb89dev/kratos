@@ -15,13 +15,19 @@ import { activityMetricsService } from '../../services/activity/ActivityMetricsS
 import type { FormattedMetrics } from '../../services/activity/ActivityMetricsService';
 import { AppStateManager } from '../../services/core/AppStateManager';
 
-const METRICS_UPDATE_INTERVAL_MS = 1000; // Update metrics every second for running
+import type { MovementActivityType } from '../../config/activities';
+
+const METRICS_UPDATE_INTERVAL_MS = 1000;
 
 const EMPTY_METRICS: FormattedMetrics = {
   distance: '0.00 km',
   duration: '0:00',
   pace: '--:--',
+  speed: '0.0 km/h',
+  averageSpeed: '0.0 km/h',
+  maxSpeed: '0.0 km/h',
   elevation: '0 m',
+  elevationLoss: '0 m',
 };
 
 export const formatElapsedTime = (seconds: number): string => {
@@ -39,14 +45,15 @@ export const formatElapsedTime = (seconds: number): string => {
 
 export function useLiveRunMetrics(
   isTracking: boolean,
-  isTrackingRef: MutableRefObject<boolean>
+  isTrackingRef: MutableRefObject<boolean>,
+  activityType: MovementActivityType = 'running'
 ) {
   const [metrics, setMetrics] = useState<FormattedMetrics>(EMPTY_METRICS);
   const [elapsedTime, setElapsedTime] = useState(0);
   const metricsUpdateRef = useRef<NodeJS.Timeout | null>(null);
-  // Liveness detection: track when updateMetrics() last actually executed
-  // This detects "zombie" intervals that exist but stopped firing (Android throttling)
   const lastMetricsUpdateRef = useRef<number>(Date.now());
+  const activityTypeRef = useRef<MovementActivityType>(activityType);
+  activityTypeRef.current = activityType;
 
   // Read the current session into display metrics. Returns the session read.
   const applySession = () => {
@@ -56,14 +63,19 @@ export function useLiveRunMetrics(
       session.distance !== undefined &&
       session.duration !== undefined
     ) {
+      const effectiveType = session.activityType || activityTypeRef.current;
       const formatted = activityMetricsService.getFormattedMetrics(
         {
           distance: session.distance,
           duration: session.duration,
           pace: activityMetricsService.calculatePace(session.distance, session.duration),
+          speed: session.currentSpeedKmh ?? session.avgSpeedKmh ?? 0,
+          averageSpeed: session.avgSpeedKmh ?? 0,
+          maxSpeed: session.maxSpeedKmh ?? 0,
           elevationGain: session.elevationGain || 0,
+          elevationLoss: session.elevationLoss || 0,
         },
-        'running'
+        effectiveType
       );
       formatted.duration = formatElapsedTime(session.duration);
 
@@ -122,17 +134,12 @@ export function useLiveRunMetrics(
           }
         }, 500);
       } else if (isActive && isTrackingRef.current) {
-        // App returned to foreground - restart timers and sync data
+        // App returned to foreground - drain buffered AOSP GPS fixes and refresh metrics
+        await simpleRunTracker.syncBufferedLocations();
         if (!metricsUpdateRef.current) {
           startMetricsInterval();
         }
-        const session = applySession();
-        if (session) {
-          console.log(
-            `[RunningTrackerScreen] ✅ Synced: ${(session.distance / 1000).toFixed(2)} km, ` +
-              `${session.duration}s`
-          );
-        }
+        applySession();
       }
     });
 

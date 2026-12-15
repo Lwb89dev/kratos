@@ -27,6 +27,7 @@ import type { Split } from '../../services/activity/SplitTrackingService';
 import TTSAnnouncementService from '../../services/activity/TTSAnnouncementService';
 import { activityMetricsService } from '../../services/activity/ActivityMetricsService';
 import { publishRun } from '../../services/nostr/publishRun';
+import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
 import WorkoutStatusTracker from '../../services/fitness/WorkoutStatusTracker';
 import LocalWorkoutStorageService from '../../services/fitness/LocalWorkoutStorageService';
 import { NostrPostingPreferencesService } from '../../services/activity/NostrPostingPreferencesService';
@@ -34,17 +35,21 @@ import { PostingErrorBoundary } from '../ui/PostingErrorBoundary';
 import { AnimatedNumber } from '../ui/AnimatedNumber';
 import { useUnitPreference } from '../../hooks/useUnitPreference';
 import { SummarySplits } from './SummarySplits';
+import { getActivityConfig, type MovementActivityType } from '../../config/activities';
 
 interface WorkoutSummaryProps {
   visible: boolean;
   onClose: () => void;
   workout: {
-    type: 'running';
+    type: MovementActivityType;
     distance: number; // in meters
     duration: number; // in seconds
     calories: number;
-    elevation?: number; // in meters
+    elevation?: number; // D+ in meters
+    elevationLoss?: number; // D- in meters
     pace?: number;
+    speed?: number; // avg km/h
+    maxSpeed?: number; // max km/h
     splits?: Split[];
     localWorkoutId?: string; // Absent when the local save failed
   };
@@ -88,14 +93,12 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
     return hours > 0 ? `${hours}:${mmss}` : mmss;
   };
 
+  const activityConfig = getActivityConfig(workout.type);
+
   const createPublishableWorkout = async (workoutId: string): Promise<PublishableWorkout> => {
     const npub = await AsyncStorage.getItem('@runstr:npub');
-    // Use the saved run's times: recomputing from Date.now() moved the start
-    // time forward on every retry, so a later retry published a different run
     const stored = await LocalWorkoutStorageService.getWorkoutById(workoutId);
     return {
-      // The stable local id keeps the 1301 d-tag deterministic, so a retry
-      // replaces the event instead of publishing a duplicate.
       id: workoutId,
       userId: npub || 'unknown',
       type: workout.type,
@@ -105,16 +108,19 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
       duration: workout.duration,
       distance: workout.distance,
       calories: workout.calories,
-      source: 'manual',
+      source: 'gps_tracker',
       syncedAt: new Date().toISOString(),
-      sourceApp: 'RUNSTR',
+      sourceApp: 'Kratos',
       elevationGain: workout.elevation,
-      unitSystem: 'metric',
+      elevationLoss: workout.elevationLoss,
+      speed: workout.speed,
+      maxSpeed: workout.maxSpeed,
+      unitSystem: isMetric ? 'metric' : 'imperial',
       canSyncToNostr: true,
       metadata: {
-        title: 'Running Workout',
-        sourceApp: 'RUNSTR',
-        notes: `Tracked ${formatDistance(workout.distance)} running`,
+        title: activityConfig.kind1301Title,
+        sourceApp: 'Kratos',
+        notes: `Tracked ${formatDistance(workout.distance)} ${activityConfig.label.toLowerCase()} with Kratos`,
       },
       pace: workout.pace,
       splits: workout.splits,
@@ -170,6 +176,18 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
       cancelled = true;
     };
   }, [visible, workout.localWorkoutId, workout.distance, publish]);
+
+  // Listen for SpellboundOS watch summary actions (Publish Nostr / Keep Local)
+  useEffect(() => {
+    if (!visible) return;
+    return spellboundNotificationService.subscribeWatchActions((ev) => {
+      if (ev.action === 'publish_nostr') {
+        publish();
+      } else if (ev.action === 'keep_local') {
+        onClose();
+      }
+    });
+  }, [visible, publish, onClose]);
 
   // First publish ever: say once that published runs are public
   useEffect(() => {
@@ -275,7 +293,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
           <View style={styles.modalContent}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
               <View style={styles.header}>
-                <Text style={styles.title}>Run complete</Text>
+                <Text style={styles.title}>{activityConfig.label} complete</Text>
                 {isSpeaking && (
                   <View style={styles.speakingIndicator}>
                     <Ionicons name="volume-medium" size={14} color={theme.colors.textMuted} />
@@ -308,14 +326,39 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
                   />
                   <Text style={styles.statLabel}>Time</Text>
                 </View>
-                <View style={styles.statCard}>
-                  <Text style={styles.statValue}>{activityMetricsService.formatPace(workout.pace)}</Text>
-                  <Text style={styles.statLabel}>Pace</Text>
-                </View>
+                {activityConfig.primaryMetric === 'speed' ? (
+                  <>
+                    <View style={styles.statCard}>
+                      <Text style={styles.statValue}>
+                        {activityMetricsService.formatSpeed(workout.speed || 0)}
+                      </Text>
+                      <Text style={styles.statLabel}>Avg Speed</Text>
+                    </View>
+                    {workout.maxSpeed !== undefined && workout.maxSpeed > 0 && (
+                      <View style={styles.statCard}>
+                        <Text style={styles.statValue}>
+                          {activityMetricsService.formatSpeed(workout.maxSpeed)}
+                        </Text>
+                        <Text style={styles.statLabel}>Max Speed</Text>
+                      </View>
+                    )}
+                  </>
+                ) : (
+                  <View style={styles.statCard}>
+                    <Text style={styles.statValue}>{activityMetricsService.formatPace(workout.pace)}</Text>
+                    <Text style={styles.statLabel}>Pace</Text>
+                  </View>
+                )}
                 {workout.elevation !== undefined && workout.elevation > 0 && (
                   <View style={styles.statCard}>
-                    <Text style={styles.statValue}>{workout.elevation.toFixed(0)}m</Text>
-                    <Text style={styles.statLabel}>Elevation</Text>
+                    <Text style={styles.statValue}>+{workout.elevation.toFixed(0)}m</Text>
+                    <Text style={styles.statLabel}>Elev Gain</Text>
+                  </View>
+                )}
+                {workout.elevationLoss !== undefined && workout.elevationLoss > 0 && (
+                  <View style={styles.statCard}>
+                    <Text style={styles.statValue}>-{workout.elevationLoss.toFixed(0)}m</Text>
+                    <Text style={styles.statLabel}>Elev Loss</Text>
                   </View>
                 )}
                 {workout.calories > 0 && (

@@ -10,14 +10,15 @@ import { WorkoutDetailModal } from './WorkoutDetailModal';
 import type { Workout } from '../../../types/workout';
 import { formatDistance } from '../../../utils/distanceFormatter';
 import { useUnitPreference } from '../../../hooks/useUnitPreference';
+import { formatSpeedValue, getActivityConfig } from '../../../config/activities';
 
 interface EnhancedWorkoutCardProps {
   workout: Workout;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  healthkit: 'Apple Health',
-  health_connect: 'Health Connect',
+  spellboundos: 'SpellboundOS',
+  garmin: 'Garmin',
 };
 
 const formatDuration = (seconds: number): string => {
@@ -65,6 +66,12 @@ export const EnhancedWorkoutCard: React.FC<EnhancedWorkoutCardProps> = React.mem
   };
 
   const sourceLabel = workout.source ? SOURCE_LABELS[workout.source] : undefined;
+  const activityConfig = getActivityConfig(workout.type);
+  const avgSpeedKmh =
+    workout.speed ??
+    (workout.distance && workout.duration > 0
+      ? (workout.distance / workout.duration) * 3.6
+      : 0);
 
   return (
     <>
@@ -76,7 +83,7 @@ export const EnhancedWorkoutCard: React.FC<EnhancedWorkoutCardProps> = React.mem
         <View style={styles.header}>
           <View>
             <Text style={styles.activityType}>
-              {getTimeOfDay(workout.startTime)} Run
+              {getTimeOfDay(workout.startTime)} {activityConfig.label}
             </Text>
             <Text style={styles.date}>{formatDate(workout.startTime)}</Text>
           </View>
@@ -100,10 +107,27 @@ export const EnhancedWorkoutCard: React.FC<EnhancedWorkoutCardProps> = React.mem
               <Text style={styles.statLabel}>Distance</Text>
             </View>
           )}
-          {!!workout.pace && (
+          {activityConfig.primaryMetric === 'speed' && avgSpeedKmh > 0 ? (
             <View style={styles.statItem}>
-              <Text style={styles.statValue}>{formatPace(workout.pace)}</Text>
-              <Text style={styles.statLabel}>Pace {paceLabel}</Text>
+              <Text style={styles.statValue}>
+                {formatSpeedValue(avgSpeedKmh, unitSystem)}
+              </Text>
+              <Text style={styles.statLabel}>
+                {unitSystem === 'imperial' ? 'mph' : 'km/h'}
+              </Text>
+            </View>
+          ) : (
+            !!workout.pace && (
+              <View style={styles.statItem}>
+                <Text style={styles.statValue}>{formatPace(workout.pace)}</Text>
+                <Text style={styles.statLabel}>Pace {paceLabel}</Text>
+              </View>
+            )
+          )}
+          {!!workout.elevation && workout.elevation > 0 && (
+            <View style={styles.statItem}>
+              <Text style={styles.statValue}>+{Math.round(workout.elevation)}m</Text>
+              <Text style={styles.statLabel}>Elev D+</Text>
             </View>
           )}
         </View>

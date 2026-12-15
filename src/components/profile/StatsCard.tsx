@@ -3,7 +3,8 @@ import { View, Text, StyleSheet } from 'react-native';
 import { theme } from '../../styles/theme';
 import { Card } from '../ui/Card';
 import localWorkoutStorage, { type LocalWorkout } from '../../services/fitness/LocalWorkoutStorageService';
-import { isRunningWorkout } from '../../utils/isRunningWorkout';
+import { isMovementWorkout } from '../../utils/isRunningWorkout';
+import { normalizeMovementActivityType } from '../../config/activities';
 import { useUnitPreference } from '../../hooks/useUnitPreference';
 
 interface StatsCardProps {
@@ -64,7 +65,11 @@ export const StatsCard: React.FC<StatsCardProps> = ({ userPubkey, refreshKey = 0
   const loadData = async (isCancelled: () => boolean) => {
     try {
       const workouts = await localWorkoutStorage.getAllWorkouts();
-      const runs = workouts.filter(isRunningWorkout);
+      const movementWorkouts = workouts.filter(isMovementWorkout);
+      const runs = movementWorkouts.filter((w) => {
+        const norm = normalizeMovementActivityType(w.type);
+        return norm === 'running' || norm === 'marathon' || norm === 'trail_running';
+      });
 
       const fastestTimeAtDistance = (minMeters: number): number =>
         runs.reduce((best, w) => {
@@ -72,7 +77,7 @@ export const StatsCard: React.FC<StatsCardProps> = ({ userPubkey, refreshKey = 0
           return best === 0 || w.duration < best ? w.duration : best;
         }, 0);
 
-      const longestRunMeters = runs.reduce(
+      const longestRunMeters = movementWorkouts.reduce(
         (max, w) => Math.max(max, w.distance || 0),
         0
       );

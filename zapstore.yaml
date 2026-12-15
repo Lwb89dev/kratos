@@ -1,38 +1,27 @@
-# zapstore.yaml for RUNSTR
+# zapstore.yaml for Kratos (de-Googled AOSP fork of RUNSTR)
 
-name: RUNSTR
-summary: Fitness competitions with rewards
+name: Kratos
+summary: De-Googled multi-sport Nostr fitness tracker with SpellboundOS support
 description: |
-  Track workouts, join competitions, and earn rewards.
-  Works with any device connected to Apple Health or Health Connect.
+  100% AOSP, Google Play Services-free multi-sport GPS workout tracker on Nostr.
+  Supports running, marathon, trail running, road cycling, gravel, MTB, hiking,
+  walking, nordic skiing, and ski touring, with native SpellboundFit / SpellboundOS
+  watch notification and local-first workout import support.
 
-repository: https://github.com/RUNSTR-LLC/RUNSTR
-website: https://www.runstr.club/
 license: MIT
 
 tags:
   - fitness
-  - health
   - sports
   - running
   - cycling
-  - competition
+  - trail-running
+  - nostr
+  - aosp
+  - spellboundos
 
-# App icon (local path)
 icon: assets/images/icon.png
 
-# Screenshots (uncomment when available)
-# images:
-#   - assets/screenshots/teams.png
-#   - assets/screenshots/profile.png
-#   - assets/screenshots/captain-dashboard.png
-
-# Release notes from changelog
 release_notes: CHANGELOG.md
 
-# APK source - local build output from prerelease workflow
 release_source: ./android/app/build/outputs/apk/release/app-release.apk
-
-# Enrich metadata from GitHub
-metadata_sources:
-  - github

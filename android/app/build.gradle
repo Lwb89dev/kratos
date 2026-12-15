@@ -86,13 +86,13 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.anonymous.runstr.project'
+    namespace 'dev.spellboundfit.kratos'
     defaultConfig {
-        applicationId 'com.anonymous.runstr.project'
+        applicationId 'dev.spellboundfit.kratos'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 199
-        versionName "1.9.9"
+        versionCode 200
+        versionName "2.0.0"
     }
     signingConfigs {
         debug {
@@ -146,7 +146,15 @@ android {
     }
 }
 
+configurations.all {
+    // Hard de-Google guard: block any transitive Google Play Services or Firebase artifact
+    exclude group: 'com.google.android.gms'
+    exclude group: 'com.google.firebase'
+}
+
 dependencies {
+    // Pure AOSP AndroidX core for NotificationCompat / ForegroundServiceCompat
+    implementation("androidx.core:core-ktx:1.13.1")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 

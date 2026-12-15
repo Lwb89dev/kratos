@@ -7,6 +7,7 @@
 
 import type { Workout } from '../../types/workout';
 import type { Split } from '../activity/SplitTrackingService';
+import { getActivityConfig } from '../../config/activities';
 
 export interface PublishableWorkout extends Workout {
   elevationGain?: number;
@@ -29,8 +30,8 @@ export interface PublishableWorkout extends Workout {
 const PUBLIC_TAGS = new Set([
   'd', 'title', 'exercise', 'duration', 'source', 'client', 't', 'distance',
   'elevation_gain', 'elevation_loss', 'calories', 'steps', 'split',
-  'split_pace', 'avg_pace', 'data_points', 'recording_pauses',
-  'workout_start_time',
+  'split_pace', 'avg_pace', 'avg_speed', 'max_speed', 'data_points',
+  'recording_pauses', 'workout_start_time',
 ]);
 
 const pad = (n: number) => n.toString().padStart(2, '0');
@@ -57,6 +58,7 @@ const imperialHeight = (meters: number, imperial: boolean): [string, string] =>
 
 function buildTags(workout: PublishableWorkout, clientVersion: string): string[][] {
   const imperial = workout.unitSystem === 'imperial';
+  const activity = getActivityConfig(workout.type);
   const isManual =
     (workout as any).isManualEntry === true ||
     (workout as any).source === 'manual_entry' ||
@@ -64,12 +66,12 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
 
   const tags: string[][] = [
     ['d', workout.id],
-    ['title', 'Running Workout'],
-    ['exercise', 'running'],
+    ['title', activity.kind1301Title],
+    ['exercise', activity.kind1301Exercise],
     ['duration', formatDurationHHMMSS(workout.duration)],
-    ['source', isManual ? 'manual' : 'gps'],
-    ['client', 'RUNSTR', clientVersion],
-    ['t', 'Running'],
+    ['source', isManual ? 'manual' : workout.source === 'spellboundos' ? 'spellboundos' : 'gps'],
+    ['client', 'Kratos', clientVersion],
+    ['t', activity.kind1301Hashtag],
   ];
 
   if (workout.distance && workout.distance > 0) {
@@ -100,6 +102,15 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
       : ['avg_pace', formatPaceMMSS(avgPerKm), 'min/km']);
   }
 
+  if (workout.speed && workout.speed > 0) {
+    const speedVal = imperial ? workout.speed * 0.621371 : workout.speed;
+    tags.push(['avg_speed', speedVal.toFixed(1), imperial ? 'mph' : 'km/h']);
+  }
+  if (workout.maxSpeed && workout.maxSpeed > 0) {
+    const maxSpeedVal = imperial ? workout.maxSpeed * 0.621371 : workout.maxSpeed;
+    tags.push(['max_speed', maxSpeedVal.toFixed(1), imperial ? 'mph' : 'km/h']);
+  }
+
   if (workout.elevationLoss && workout.elevationLoss > 0) {
     tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
   }
@@ -116,11 +127,12 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
   return tags.filter((t) => PUBLIC_TAGS.has(t[0]));
 }
 
-/** The note text: the runner's own notes when present, else a stock line. */
+/** The note text: the athlete's own notes when present, else a stock line. */
 function buildContent(workout: PublishableWorkout): string {
   if (workout.notes) return workout.notes;
   if (workout.metadata?.notes && workout.metadata.notes.length > 0) return workout.metadata.notes;
-  return 'Completed a run with RUNSTR!';
+  const activity = getActivityConfig(workout.type);
+  return `Completed a ${activity.label.toLowerCase()} session with Kratos!`;
 }
 
 export function buildRun1301(

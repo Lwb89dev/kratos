@@ -26,7 +26,7 @@ import { GlobalNDKService } from '../nostr/GlobalNDKService';
 import unifiedCache from '../cache/UnifiedNostrCache';
 import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
 import { parse1301Event } from '../fitness/parse1301';
-import { isRunningWorkout } from '../../utils/isRunningWorkout';
+import { isMovementWorkout } from '../../utils/isRunningWorkout';
 import {
   RACES,
   rankRace,
@@ -138,7 +138,7 @@ async function localRunsThisWeek(weekStart: number): Promise<RunForRanking[]> {
   if (!myHex) return [];
   const workouts = await LocalWorkoutStorageService.getAllWorkouts();
   return workouts
-    .filter((w) => isRunningWorkout(w) && new Date(w.startTime).getTime() / 1000 >= weekStart)
+    .filter((w) => isMovementWorkout(w) && new Date(w.startTime).getTime() / 1000 >= weekStart)
     .map((w) => ({
       pubkey: myHex,
       distanceMeters: w.distance ?? 0,

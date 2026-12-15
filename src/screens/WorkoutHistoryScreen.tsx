@@ -92,9 +92,9 @@ export const WorkoutHistoryScreen: React.FC<WorkoutHistoryScreenProps> = ({
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={handleGoBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>History</Text>
+        <Text style={styles.headerTitle}>Workout History</Text>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -121,14 +121,22 @@ const styles = StyleSheet.create({
   },
 
   backButton: {
-    padding: 8,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   headerTitle: {
     fontSize: 18,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-    marginLeft: 8,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    marginLeft: 12,
+    letterSpacing: 0.3,
   },
   headerSpacer: {
     flex: 1,

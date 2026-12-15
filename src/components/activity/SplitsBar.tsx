@@ -92,8 +92,8 @@ const styles = StyleSheet.create({
     minWidth: 60,
   },
   latestSplit: {
-    backgroundColor: theme.colors.text,
-    borderColor: theme.colors.text,
+    backgroundColor: theme.colors.violetCore,
+    borderColor: theme.colors.violetBright,
   },
   kmLabel: {
     fontSize: 11,
@@ -107,6 +107,6 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   latestText: {
-    color: theme.colors.background,
+    color: '#FFFFFF',
   },
 });

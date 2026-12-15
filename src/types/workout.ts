@@ -7,11 +7,17 @@
 // Workout Core Types
 export type WorkoutType =
   | 'running'
+  | 'marathon'
+  | 'trail_running'
   | 'cycling'
+  | 'gravel'
+  | 'mtb'
   | 'walking'
+  | 'hiking'
+  | 'nordic_skiing'
+  | 'ski_touring'
   | 'gym'
   | 'other'
-  | 'hiking'
   | 'strength_training'
   | 'strength' // For imported Nostr workouts
   | 'meditation'
@@ -19,15 +25,13 @@ export type WorkoutType =
   | 'diet'
   | 'fasting';
 export type WorkoutSource =
-  | 'healthkit'
-  | 'health_connect'
+  | 'spellboundos'
   | 'garmin'
-  | 'googlefit'
   | 'nostr'
   | 'manual'
   | 'gps_tracker'
   | 'manual_entry';
-export type FitnessProvider = 'healthkit' | 'health_connect' | 'garmin' | 'googlefit' | 'nostr';
+export type FitnessProvider = 'spellboundos' | 'garmin' | 'nostr';
 
 export interface Workout {
   id: string;
@@ -84,8 +88,10 @@ export interface Workout {
     pace: number;
     timestamp: number;
   }>;
-  elevation?: number; // meters
-  speed?: number; // km/h
+  elevation?: number; // meters (elevation gain D+)
+  elevationLoss?: number; // meters (elevation loss D-)
+  speed?: number; // avg km/h
+  maxSpeed?: number; // max km/h
   raceDistance?: string; // Race preset (e.g., '5k', '10k', 'half', 'marathon')
   steps?: number; // Step count
   // Route fields

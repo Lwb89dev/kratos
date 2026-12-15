@@ -5,6 +5,10 @@
  */
 
 import type { WorkoutType } from '../types/workout';
+import {
+  isMovementActivity,
+  normalizeMovementActivityType,
+} from '../config/activities';
 
 // Speed thresholds in km/h for activity detection
 const SPEED_THRESHOLDS = {
@@ -257,49 +261,23 @@ function formatPace(secondsPerKm: number): string {
 }
 
 /**
- * Check if an activity type is a valid cardio type
+ * Check if an activity type is a valid GPS movement / cardio type
  */
 export function isValidCardioType(type: string | undefined | null): boolean {
-  if (!type) return false;
-  const cardioTypes = ['running', 'walking', 'cycling', 'hiking'];
-  return cardioTypes.includes(type.toLowerCase());
+  return isMovementActivity(type);
 }
 
 /**
  * Normalize activity type string to standard format
- * Maps common variations to canonical types
+ * Maps common variations to canonical types across all movement sports
  */
 export function normalizeActivityType(type: string): WorkoutType {
   const normalized = type.toLowerCase().trim();
 
-  // Running variations
-  if (
-    normalized === 'run' ||
-    normalized === 'running' ||
-    normalized === 'jogging' ||
-    normalized === 'jog'
-  ) {
-    return 'running';
-  }
-
-  // Walking variations
-  if (normalized === 'walk' || normalized === 'walking') {
-    return 'walking';
-  }
-
-  // Cycling variations
-  if (
-    normalized === 'cycle' ||
-    normalized === 'cycling' ||
-    normalized === 'bike' ||
-    normalized === 'biking'
-  ) {
-    return 'cycling';
-  }
-
-  // Hiking variations
-  if (normalized === 'hike' || normalized === 'hiking') {
-    return 'hiking';
+  // Check movement sport registry first (running, marathon, trail_running, cycling, gravel, mtb, hiking, walking, nordic_skiing, ski_touring)
+  const movementType = normalizeMovementActivityType(normalized);
+  if (movementType) {
+    return movementType;
   }
 
   // Strength/gym variations
@@ -326,14 +304,21 @@ export function normalizeActivityType(type: string): WorkoutType {
   // Return as-is if it's already a valid WorkoutType
   const validTypes: WorkoutType[] = [
     'running',
+    'marathon',
+    'trail_running',
     'cycling',
+    'gravel',
+    'mtb',
     'walking',
+    'hiking',
+    'nordic_skiing',
+    'ski_touring',
     'gym',
     'other',
-    'hiking',
     'strength_training',
     'strength',
     'meditation',
+    'yoga',
     'diet',
     'fasting',
   ];

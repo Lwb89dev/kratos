@@ -17,6 +17,7 @@ import { theme } from '../../../styles/theme';
 import type { LocalWorkout } from '../../../services/fitness/LocalWorkoutStorageService';
 import type { Workout } from '../../../types/workout';
 import { useUnitPreference } from '../../../hooks/useUnitPreference';
+import { getActivityConfig } from '../../../config/activities';
 
 interface WorkoutDetailModalProps {
   visible: boolean;
@@ -65,6 +66,7 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
 
   const run = workout as LocalWorkout;
   const splits = run.splits;
+  const activityConfig = getActivityConfig(workout.type);
 
   const formatDistance = (meters?: number): string => {
     if (!meters) return '--';
@@ -102,7 +104,7 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
           <View style={styles.header}>
             <View style={styles.headerContent}>
               <Text style={styles.title}>
-                {getTimeOfDay(workout.startTime)} Run
+                {getTimeOfDay(workout.startTime)} {activityConfig.label}
               </Text>
               <Text style={styles.subtitle}>
                 {formatStarted(workout.startTime)}

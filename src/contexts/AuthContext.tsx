@@ -630,15 +630,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     };
   }, [checkStoredCredentials]);
 
-  // Phase 2: the Android background sync task only submitted to Supabase and
-  // was removed. Unregister it so installs that registered it stop waking up.
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    require('expo-background-fetch')
-      .unregisterTaskAsync('runstr-background-sync')
-      .catch(() => {}); // not registered — nothing to clean up
-  }, []);
-
   // Context value - memoized to prevent unnecessary re-renders
   // This prevents cascading re-renders when context consumers check for changes
   const contextValue = useMemo<AuthContextType>(

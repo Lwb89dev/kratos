@@ -12,7 +12,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Pressable,
-  Platform,
+  ScrollView,
   ActivityIndicator,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
@@ -35,7 +35,12 @@ import type { PublishableWorkout } from '../../../services/nostr/workoutPublishi
 import { StatsCard } from '../StatsCard';
 import { WorkoutActionSheet, type WorkoutAction } from '../shared/WorkoutActionSheet';
 import { PressableScale } from '../../ui/PressableScale';
-import { isRunningWorkout } from '../../../utils/isRunningWorkout';
+import { isMovementWorkout } from '../../../utils/isRunningWorkout';
+import {
+  MOVEMENT_ACTIVITY_LIST,
+  normalizeMovementActivityType,
+  type MovementActivityType,
+} from '../../../config/activities';
 
 interface UnifiedWorkoutsTabProps {
   userId: string;
@@ -64,6 +69,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   const [permissionDismissed, setPermissionDismissed] = useState(false);
 
   // UI state
+  const [sportFilter, setSportFilter] = useState<'all' | MovementActivityType>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
   const [postingWorkoutId, setPostingWorkoutId] = useState<string | null>(null);
@@ -115,12 +121,14 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   // Monthly Grouping
   // ============================================================================
 
-  // Running-only display filter. Storage and sync are unaffected — this is the
-  // single place history decides which workouts it shows.
-  const visibleWorkouts = useMemo(
-    () => mergedWorkouts.filter(isRunningWorkout),
-    [mergedWorkouts]
-  );
+  // Multi-sport movement display filter (all Kratos movement sports, plus optional sport chip)
+  const visibleWorkouts = useMemo(() => {
+    const movementOnly = mergedWorkouts.filter(isMovementWorkout);
+    if (sportFilter === 'all') return movementOnly;
+    return movementOnly.filter(
+      (w) => normalizeMovementActivityType(w.type) === sportFilter
+    );
+  }, [mergedWorkouts, sportFilter]);
 
   const monthlyGroups = useMemo((): MonthlyGroup[] => {
     const groups = new Map<string, { workout: Workout; timestamp: number }[]>();
@@ -237,8 +245,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   const renderWorkout = useCallback(
     (workout: Workout) => {
       const isLocal = localWorkoutIds.has(workout.id);
-      const isHealthSource = workout.source === 'healthkit' || workout.source === 'health_connect';
-      const canDelete = isLocal && !isHealthSource;
+      const canDelete = isLocal;
       const isPosting = postingWorkoutId === workout.id;
       const onNostr = isOnNostr(workout);
 
@@ -298,29 +305,48 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     />
   );
 
-  const healthAppName = Platform.OS === 'ios' ? 'Apple Health' : 'Health Connect';
-
   return (
     <View style={styles.container}>
-      {/* Health permission banner */}
-      {healthAvailable && !healthPermission && !permissionDismissed && (
-        <TouchableOpacity style={styles.permissionBanner} onPress={handleConnectHealth}>
-          <Text style={styles.bannerText}>Sync {healthAppName}</Text>
-          <View style={styles.bannerRight}>
-            {isHealthSyncing ? (
-              <ActivityIndicator size="small" color={theme.colors.textMuted} />
-            ) : (
-              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
-            )}
-          </View>
-          <TouchableOpacity
-            style={styles.dismissButton}
-            onPress={(e) => { e.stopPropagation(); setPermissionDismissed(true); }}
+      {/* Multi-sport filter pills */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={styles.filterRow}
+      >
+        <TouchableOpacity
+          style={[styles.filterChip, sportFilter === 'all' && styles.filterChipActive]}
+          onPress={() => setSportFilter('all')}
+        >
+          <Text
+            style={[
+              styles.filterChipText,
+              sportFilter === 'all' && styles.filterChipTextActive,
+            ]}
           >
-            <Ionicons name="close" size={16} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+            All
+          </Text>
         </TouchableOpacity>
-      )}
+        {MOVEMENT_ACTIVITY_LIST.map((sport) => {
+          const active = sportFilter === sport.id;
+          return (
+            <TouchableOpacity
+              key={sport.id}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+              onPress={() => setSportFilter(sport.id)}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  active && styles.filterChipTextActive,
+                ]}
+              >
+                {sport.shortLabel}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
       <OstrichRefreshFlatList
         data={monthlyGroups}
@@ -334,24 +360,21 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
         refreshing={isRefreshing}
         onRefresh={handleRefresh}
         ListHeaderComponent={
-          // Stats card lives inside the FlatList as a header so pull-to-refresh
-          // works when the user pulls on the card itself (the dominant content).
-          // Without this, the gesture only fires on the empty list area below.
           pubkey ? <StatsCard userPubkey={pubkey} refreshKey={statsRefreshKey} /> : null
         }
         ListFooterComponent={
           visibleWorkouts.length > 0 ? (
             <View style={styles.footer}>
               <Text style={styles.footerSubtext}>
-                {visibleWorkouts.length} run{visibleWorkouts.length !== 1 ? 's' : ''}
+                {visibleWorkouts.length} workout{visibleWorkouts.length !== 1 ? 's' : ''}
               </Text>
             </View>
           ) : null
         }
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={styles.emptyStateTitle}>No runs yet</Text>
-            <Text style={styles.emptyStateText}>Finished runs show up here.</Text>
+            <Text style={styles.emptyStateTitle}>No workouts yet</Text>
+            <Text style={styles.emptyStateText}>Finished sessions and SpellboundOS imports show up here.</Text>
           </View>
         }
       />
@@ -377,9 +400,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   function buildWorkoutActions(workout: Workout | null): WorkoutAction[] {
     if (!workout) return [];
     const isLocal = localWorkoutIds.has(workout.id);
-    const isHealthSource =
-      workout.source === 'healthkit' || workout.source === 'health_connect';
-    const canDelete = isLocal && !isHealthSource;
+    const canDelete = isLocal;
     const actions: WorkoutAction[] = [];
 
     if (!isOnNostr(workout)) {
@@ -394,7 +415,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     if (canDelete) {
       actions.push({
         id: 'delete',
-        label: 'Delete run',
+        label: 'Delete workout',
         icon: 'trash-outline',
         destructive: true,
         onPress: () => handleDeleteWorkout(workout.id),
@@ -426,10 +447,10 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: theme.colors.border,
   },
   filterChipActive: {
-    backgroundColor: theme.colors.text, borderColor: theme.colors.text,
+    backgroundColor: theme.colors.violetCore, borderColor: theme.colors.violetBright,
   },
-  filterChipText: { color: theme.colors.textMuted, fontSize: 13, fontWeight: '500' },
-  filterChipTextActive: { color: theme.colors.background },
+  filterChipText: { color: theme.colors.textMuted, fontSize: 13, fontWeight: '600' },
+  filterChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
   list: { padding: 16, paddingBottom: 100 },
   footer: { marginTop: 16, marginBottom: 16, alignItems: 'center' },
   footerText: { color: theme.colors.text, fontSize: 14, fontWeight: '500' },

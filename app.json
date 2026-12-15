@@ -1,88 +1,32 @@
 {
   "expo": {
-    "name": "RUNSTR",
-    "slug": "runstrproject",
-    "version": "1.9.9",
+    "name": "Kratos",
+    "slug": "kratos",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/adaptive-icon.png",
-    "scheme": "runstr",
-    "userInterfaceStyle": "automatic",
+    "scheme": "kratos",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": true,
-    "ios": {
-      "supportsTablet": true,
-      "userInterfaceStyle": "dark",
-      "associatedDomains": [
-        "applinks:www.runstr.club"
-      ],
-      "entitlements": {
-        "com.apple.developer.applesignin": [
-          "Default",
-          "Default"
-        ],
-        "com.apple.developer.healthkit": true,
-        "com.apple.developer.healthkit.access": [
-          "health-records",
-          "health-records"
-        ]
-      },
-      "infoPlist": {
-        "CFBundleDisplayName": "RUNSTR",
-        "NSHealthShareUsageDescription": "RUNSTR needs access to your workout data to automatically sync your fitness activities and calculate team rankings for Bitcoin rewards.",
-        "NSHealthUpdateUsageDescription": "RUNSTR needs to read your workout data to track your fitness progress and team contributions.",
-        "NSMotionUsageDescription": "RUNSTR needs access to your motion data to count your daily steps and track walking activities.",
-        "NSCameraUsageDescription": "RUNSTR uses the camera to verify your reps during workouts.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "RUNSTR needs location access to track your running, walking, and cycling activities accurately, even when the app is in the background.",
-        "NSLocationWhenInUseUsageDescription": "RUNSTR needs location access to track your running, walking, and cycling activities.",
-        "NSLocationAlwaysUsageDescription": "RUNSTR needs location access to continue tracking your workout when the app is in the background.",
-        "BGTaskSchedulerPermittedIdentifiers": [
-          "runstr-background-location"
-        ],
-        "UIBackgroundModes": [
-          "location",
-          "audio",
-          "fetch",
-          "processing",
-          "remote-notification"
-        ],
-        "UIUserInterfaceStyle": "Dark"
-      },
-      "bundleIdentifier": "com.anonymous.runstr.project",
-      "splash": {
-        "image": "./assets/images/splash-icon.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#000000"
-      },
-      "appleTeamId": "SF8967F5M9"
-    },
     "android": {
-      "versionCode": 199,
+      "versionCode": 200,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "backgroundColor": "#07060B"
       },
       "permissions": [
-        "android.permission.CAMERA",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.WAKE_LOCK",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-        "android.permission.health.READ_EXERCISE",
-        "android.permission.health.READ_STEPS",
-        "android.permission.health.READ_HEART_RATE",
-        "android.permission.health.READ_DISTANCE",
-        "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
-        "android.permission.health.READ_TOTAL_CALORIES_BURNED",
-        "android.permission.RECEIVE_BOOT_COMPLETED",
-        "android.permission.FOREGROUND_SERVICE_HEALTH",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE"
       ],
       "edgeToEdgeEnabled": true,
-      "package": "com.anonymous.runstr.project",
+      "package": "dev.spellboundfit.kratos",
       "intentFilters": [
         {
           "action": "VIEW",
@@ -91,48 +35,36 @@
             "BROWSABLE"
           ],
           "data": {
-            "scheme": "runstrproject",
+            "scheme": "kratos",
             "host": "amber-callback"
           }
         },
         {
           "action": "VIEW",
-          "autoVerify": true,
           "category": [
             "DEFAULT",
             "BROWSABLE"
           ],
           "data": [
             {
-              "scheme": "https",
-              "host": "www.runstr.club",
-              "pathPrefix": "/oauth-garmin-callback"
+              "scheme": "kratos"
             },
             {
-              "scheme": "runstr"
-            },
-            {
-              "scheme": "runstr",
+              "scheme": "kratos",
               "host": "challenge"
+            },
+            {
+              "scheme": "kratos",
+              "host": "spellbound-import"
             }
           ]
         }
       ]
     },
-    "web": {
-      "bundler": "metro",
-      "output": "single",
-      "favicon": "./assets/images/favicon.png"
-    },
     "plugins": [
-      "expo-apple-authentication",
       [
         "expo-build-properties",
         {
-          "ios": {
-            "newArchEnabled": true,
-            "useFrameworks": "static"
-          },
           "android": {
             "newArchEnabled": true,
             "compileSdkVersion": 35,
@@ -145,87 +77,24 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "RUNSTR needs access to your photos to select a profile picture.",
-          "cameraPermission": "RUNSTR needs camera access to take profile pictures and scan QR codes to join fitness challenges and events."
+          "photosPermission": "Kratos needs access to your photos to select a profile picture.",
+          "cameraPermission": "Kratos needs camera access to take profile pictures."
         }
-      ],
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "RUNSTR needs camera access to scan QR codes for wallet connections, challenges, and events."
-        }
-      ],
-      [
-        "expo-location",
-        {
-          "locationAlwaysAndWhenInUsePermission": "RUNSTR needs location access to track your running, walking, and cycling activities accurately.",
-          "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true
-        }
-      ],
-      [
-        "expo-task-manager"
       ],
       [
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#000000",
+          "backgroundColor": "#07060B",
           "dark": {
             "image": "./assets/images/splash-icon.png",
-            "backgroundColor": "#000000"
+            "backgroundColor": "#07060B"
           }
-        }
-      ],
-      [
-        "expo-notifications",
-        {
-          "icon": "./assets/images/icon.png",
-          "color": "#ffffff",
-          "defaultChannel": "default"
-        }
-      ],
-      [
-        "expo-background-fetch"
-      ],
-      [
-        "expo-health-connect",
-        {
-          "requestPermissionsOnLaunch": false
-        }
-      ],
-      "./plugins/withHealthConnect",
-      "./plugins/withKspVersion",
-      [
-        "expo-android-pedometer",
-        {
-          "notificationTitle": "RUNSTR Step Tracking",
-          "notificationContent": "Counting your steps...",
-          "notificationIcon": "@mipmap/ic_launcher"
-        }
-      ],
-      [
-        "expo-speech-recognition",
-        {
-          "microphonePermission": "RUNSTR needs microphone access for voice journal entries.",
-          "speechRecognitionPermission": "RUNSTR needs speech recognition to transcribe your voice journal entries."
-        }
-      ],
-      [
-        "react-native-vision-camera",
-        {
-          "cameraPermissionText": "RUNSTR uses the camera to verify your reps during workouts."
         }
       ]
     ],
-    "main": "index.js",
-    "extra": {
-      "eas": {
-        "projectId": "0cf14da8-49a0-4036-a837-53bd51a3f1c2"
-      }
-    },
-    "owner": "thewildhustle"
+    "main": "index.js"
   }
 }

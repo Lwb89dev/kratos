@@ -7,12 +7,8 @@
 // SENIOR DEVELOPER FIX: Initialize WebSocket polyfill early
 import { initializeWebSocketPolyfill } from './utils/webSocketPolyfill';
 import * as ExpoSplashScreen from 'expo-splash-screen';
-import * as TaskManager from 'expo-task-manager';
-import * as Location from 'expo-location';
-
-// Background location task imported in index.js (before app initialization)
-// Only import the task name constant - zombie cleanup calls Location API directly
-import { SIMPLE_TRACKER_TASK } from './services/activity/SimpleRunTracker';
+import { aospLocationService } from './services/native/AospLocationService';
+import { spellboundNotificationService } from './services/native/SpellboundNotificationService';
 
 import React from 'react';
 import { StatusBar, View, Text, StyleSheet, TouchableOpacity, AppState, Platform, LogBox } from 'react-native';
@@ -196,6 +192,7 @@ import AppInitializationService from './services/core/AppInitializationService';
 import { Nostr1301ImportService } from './services/fitness/Nostr1301ImportService';
 import { RestoreService } from './services/backup/RestoreService';
 import { CustomAlertProvider } from './components/ui/CustomAlert';
+import { KratosBrandMark } from './components/ui/KratosBrandMark';
 import Toast from 'react-native-toast-message';
 import { toastConfig } from './components/ui/toastConfig';
 
@@ -510,7 +507,12 @@ const AppContent: React.FC<AppContentProps> = ({ onPermissionComplete }) => {
           if (isInitializing || isAuthenticated === null) {
             return (
               <View style={errorStyles.container}>
-                <ActivityIndicator size="large" color={theme.colors.accent} />
+                <KratosBrandMark size={120} showWordmark />
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.violetBright}
+                  style={{ marginTop: 28 }}
+                />
               </View>
             );
           }
@@ -586,69 +588,31 @@ export default function App() {
           }
         }
 
-        // 🔧 iOS FIX: Verify background location task is defined for distance tracking
+        // Ensure AOSP notification channels for SpellboundFit / SpellboundOS mirroring
+        await spellboundNotificationService.ensureReady();
+
+        // ZOMBIE SESSION CLEANUP: Stop any leftover AOSP foreground GPS service
+        // from a crashed/killed session (preserves recovery checkpoints)
         try {
-          const isTaskDefined = await TaskManager.isTaskDefined(
-            SIMPLE_TRACKER_TASK
-          );
-          const isTaskRegistered = await TaskManager.isTaskRegisteredAsync(
-            SIMPLE_TRACKER_TASK
-          );
-
-          console.log(
-            `📍 Background task status - Defined: ${isTaskDefined}, Registered: ${isTaskRegistered}`
-          );
-
-          if (!isTaskDefined) {
-            console.error(
-              '❌ Background location task NOT defined - distance tracking will fail'
-            );
-            console.error(
-              '   This should not happen - check SimpleRunTrackerTask import in index.js'
-            );
-          } else {
+          const isNativeTracking = await aospLocationService.isTracking();
+          if (isNativeTracking) {
             console.log(
-              '✅ Background location task defined and ready for distance tracking'
+              '⚠️  AOSP GPS service still active from previous session - cleaning up zombie session'
             );
-
-            // 🔧 ZOMBIE SESSION CLEANUP: Stop any registered background tasks from previous sessions
-            // This prevents the activity tracker from appearing to auto-start when navigating to Activity tab.
-            // IMPORTANT: We call Location.stopLocationUpdatesAsync() directly instead of
-            // simpleRunTracker.stopTracking(), because after a crash the singleton is freshly
-            // created with isTracking=false, so stopTracking() returns early at the guard
-            // check without ever stopping the background location task.
-            // NOTE: We intentionally do NOT clear workout recovery checkpoints here so the
-            // user can still recover their workout data from the crashed session.
-            if (isTaskRegistered) {
-              console.log(
-                '⚠️  Background task registered from previous session - cleaning up zombie session'
-              );
-              try {
-                // Stop the background location task directly — bypasses SimpleRunTracker's
-                // isTracking guard that would cause it to no-op after a fresh restart
-                await Location.stopLocationUpdatesAsync(SIMPLE_TRACKER_TASK);
-                console.log('✅ Zombie background location task stopped');
-
-                // Clear stale session state from AsyncStorage
-                // (recovery checkpoint is preserved for workout recovery)
-                await safeRemoveItem('@runstr:session_state', 2000);
-                await safeRemoveItem('@runstr:gps_points', 2000);
-                await safeRemoveItem('@runstr:active_metrics', 2000);
-                await safeRemoveItem('@runstr:last_gps_point', 2000);
-                await safeRemoveItem('@runstr:last_gps_time', 2000);
-                console.log('✅ Zombie session cleaned up successfully');
-              } catch (cleanupError) {
-                console.warn(
-                  '⚠️  Failed to cleanup zombie session:',
-                  cleanupError
-                );
-                // Don't block app startup if cleanup fails
-              }
+            try {
+              await aospLocationService.stopTracking();
+              await safeRemoveItem('@runstr:session_state', 2000);
+              await safeRemoveItem('@runstr:gps_points', 2000);
+              await safeRemoveItem('@runstr:active_metrics', 2000);
+              await safeRemoveItem('@runstr:last_gps_point', 2000);
+              await safeRemoveItem('@runstr:last_gps_time', 2000);
+              console.log('✅ Zombie AOSP GPS session cleaned up successfully');
+            } catch (cleanupError) {
+              console.warn('⚠️  Failed to cleanup zombie session:', cleanupError);
             }
           }
         } catch (error) {
-          console.error('❌ Failed to check background task status:', error);
-          // Don't block app initialization - tracking will fall back to foreground only
+          console.error('❌ Failed to check AOSP GPS service status:', error);
         }
 
         // Give app a moment to ensure black background is set

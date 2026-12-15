@@ -4,6 +4,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getActivityConfig } from '../../config/activities';
 
 const STRIDE_LENGTH_KEY = '@runstr:stride_length';
 const UNIT_PREFERENCE_KEY = '@runstr:unit_preference';
@@ -14,10 +15,12 @@ export interface ActivityMetrics {
   distance: number; // meters
   duration: number; // seconds
   pace?: number; // seconds per km or mile
-  speed?: number; // km/h or mph
+  speed?: number; // live km/h or mph
+  maxSpeed?: number; // peak km/h or mph
   steps?: number;
   calories?: number;
-  elevationGain?: number; // meters
+  elevationGain?: number; // meters D+
+  elevationLoss?: number; // meters D-
   averageSpeed?: number; // km/h or mph
   effortScore?: number; // 0-100 intensity score
 }
@@ -27,9 +30,12 @@ export interface FormattedMetrics {
   duration: string;
   pace?: string;
   speed?: string;
+  averageSpeed?: string;
+  maxSpeed?: string;
   steps?: string;
   calories?: string;
   elevation?: string;
+  elevationLoss?: string;
 }
 
 class ActivityMetricsService {
@@ -186,44 +192,41 @@ class ActivityMetricsService {
    * Estimate calories burned
    */
   estimateCalories(
-    activityType: 'running' | 'walking' | 'cycling',
+    activityType: string,
     distanceMeters: number,
     durationSeconds: number,
-    weightKg: number = 70 // Default weight
+    weightKg: number = 70
   ): number {
+    if (durationSeconds <= 0) return 0;
     const hours = durationSeconds / 3600;
     const km = distanceMeters / 1000;
-    const speedKmh = km / hours;
+    const speedKmh = hours > 0 ? km / hours : 0;
+    const config = getActivityConfig(activityType);
 
-    let met: number; // Metabolic Equivalent of Task
+    let met: number = config.met;
 
-    switch (activityType) {
-      case 'running':
-        // MET values based on speed
-        if (speedKmh < 8) met = 8;
-        else if (speedKmh < 10) met = 10;
-        else if (speedKmh < 12) met = 11.5;
-        else if (speedKmh < 14) met = 13;
-        else met = 15;
-        break;
-      case 'walking':
-        if (speedKmh < 3.2) met = 2.5;
-        else if (speedKmh < 4.8) met = 3.5;
-        else if (speedKmh < 6.4) met = 5;
-        else met = 7;
-        break;
-      case 'cycling':
-        if (speedKmh < 16) met = 4;
-        else if (speedKmh < 20) met = 6;
-        else if (speedKmh < 24) met = 8;
-        else if (speedKmh < 28) met = 10;
-        else met = 12;
-        break;
-      default:
-        met = 4;
+    if (config.id === 'running' || config.id === 'marathon' || config.id === 'trail_running') {
+      if (speedKmh < 8) met = 8;
+      else if (speedKmh < 10) met = 10;
+      else if (speedKmh < 12) met = 11.5;
+      else if (speedKmh < 14) met = 13;
+      else met = 15;
+      if (config.id === 'trail_running') met += 1.0;
+    } else if (config.id === 'walking' || config.id === 'hiking') {
+      if (speedKmh < 3.2) met = 2.8;
+      else if (speedKmh < 4.8) met = 3.8;
+      else if (speedKmh < 6.4) met = 5.2;
+      else met = 7.0;
+      if (config.id === 'hiking') met += 1.2;
+    } else if (config.category === 'bike') {
+      if (speedKmh < 16) met = 5;
+      else if (speedKmh < 20) met = 7;
+      else if (speedKmh < 24) met = 8.5;
+      else if (speedKmh < 28) met = 10.5;
+      else met = 12.5;
+      if (config.id === 'mtb' || config.id === 'gravel') met += 0.8;
     }
 
-    // Calories = MET * weight(kg) * time(hours)
     return Math.round(met * weightKg * hours);
   }
 
@@ -320,29 +323,32 @@ class ActivityMetricsService {
    */
   getFormattedMetrics(
     metrics: ActivityMetrics,
-    activityType: 'running' | 'walking' | 'cycling'
+    activityType: string
   ): FormattedMetrics {
     const formatted: FormattedMetrics = {
       distance: this.formatDistance(metrics.distance),
       duration: this.formatDuration(metrics.duration),
+      pace: this.formatPace(metrics.pace),
+      speed: this.formatSpeed(metrics.speed ?? metrics.averageSpeed ?? 0),
+      averageSpeed: this.formatSpeed(metrics.averageSpeed ?? 0),
+      maxSpeed: this.formatSpeed(metrics.maxSpeed ?? 0),
     };
 
-    if (activityType === 'running') {
-      formatted.pace = this.formatPace(metrics.pace);
-    } else if (activityType === 'walking') {
-      formatted.steps = this.formatSteps(metrics.steps || 0);
-    } else if (activityType === 'cycling') {
-      formatted.speed = this.formatSpeed(metrics.speed || 0);
+    if (metrics.steps !== undefined) {
+      formatted.steps = this.formatSteps(metrics.steps);
     }
 
     if (metrics.calories) {
       formatted.calories = `${metrics.calories} cal`;
     }
 
-    // Always set elevation with fallback to 0
     formatted.elevation =
       metrics.elevationGain !== undefined
         ? this.formatElevation(metrics.elevationGain)
+        : '0 m';
+    formatted.elevationLoss =
+      metrics.elevationLoss !== undefined
+        ? this.formatElevation(metrics.elevationLoss)
         : '0 m';
 
     return formatted;
@@ -369,7 +375,7 @@ class ActivityMetricsService {
    * Factors: distance, pace variation, elevation, duration
    */
   calculateEffortScore(
-    activityType: 'running' | 'walking' | 'cycling',
+    activityType: string,
     distanceMeters: number,
     durationSeconds: number,
     elevationGainMeters: number = 0,
@@ -379,28 +385,20 @@ class ActivityMetricsService {
       return 0;
     }
 
+    const config = getActivityConfig(activityType);
     const distanceKm = distanceMeters / 1000;
     const durationMinutes = durationSeconds / 60;
     const speedKmh = (distanceKm / durationMinutes) * 60;
 
-    // Base score from distance and time (0-40 points)
     let baseScore = Math.min(40, distanceKm * 5 + durationMinutes * 0.5);
 
-    // Intensity score from speed (0-30 points)
     let intensityScore = 0;
-    switch (activityType) {
-      case 'running':
-        // Running: 6 km/h = 0 points, 20 km/h = 30 points
-        intensityScore = Math.min(30, Math.max(0, (speedKmh - 6) * 2));
-        break;
-      case 'walking':
-        // Walking: 3 km/h = 0 points, 8 km/h = 30 points
-        intensityScore = Math.min(30, Math.max(0, (speedKmh - 3) * 6));
-        break;
-      case 'cycling':
-        // Cycling: 10 km/h = 0 points, 40 km/h = 30 points
-        intensityScore = Math.min(30, Math.max(0, (speedKmh - 10) * 1));
-        break;
+    if (config.category === 'bike') {
+      intensityScore = Math.min(30, Math.max(0, (speedKmh - 10) * 1));
+    } else if (config.id === 'walking' || config.id === 'hiking') {
+      intensityScore = Math.min(30, Math.max(0, (speedKmh - 3) * 6));
+    } else {
+      intensityScore = Math.min(30, Math.max(0, (speedKmh - 6) * 2));
     }
 
     // Elevation score (0-30 points)

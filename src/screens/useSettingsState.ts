@@ -19,6 +19,8 @@ import { useUnitPreference } from '../hooks/useUnitPreference';
 import { AutoBackupService } from '../services/backup/AutoBackupService';
 import { BackupService } from '../services/backup/BackupService';
 import { SecureNsecStorage } from '../services/auth/SecureNsecStorage';
+import { spellboundNotificationService } from '../services/native/SpellboundNotificationService';
+import { spellboundImportService } from '../services/fitness/SpellboundImportService';
 
 export interface AlertState {
   visible: boolean;
@@ -49,13 +51,9 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(true);
   const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [healthKitSyncEnabled, setHealthKitSyncEnabled] = useState(false);
-  const [healthKitAuthorized, setHealthKitAuthorized] = useState(false);
-  const [healthKitLastSync, setHealthKitLastSync] = useState<string | null>(null);
-  const [healthConnectSyncEnabled, setHealthConnectSyncEnabled] = useState(false);
-  const [healthConnectAvailable, setHealthConnectAvailable] = useState(false);
-  const [healthConnectAuthorized, setHealthConnectAuthorized] = useState(false);
-  const [healthConnectLastSync, setHealthConnectLastSync] = useState<string | null>(null);
+  const [spellboundFitInstalled, setSpellboundFitInstalled] = useState(false);
+  const [spellboundWatchAlertsEnabled, setSpellboundWatchAlertsEnabled] = useState(true);
+  const [spellboundImportedCount, setSpellboundImportedCount] = useState(0);
 
   const [alert, setAlert] = useState<AlertState>({
     visible: false,
@@ -74,6 +72,26 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
 
   useEffect(() => {
     loadSettings();
+    const unsub = spellboundNotificationService.subscribeWatchActions((ev) => {
+      if (ev.action === 'test_ack') {
+        Toast.show({
+          type: 'success',
+          text1: 'SpellboundOS Confirmed!',
+          text2: 'Two-way watch action loop is live.',
+          position: 'top',
+          visibilityTime: 3000,
+        });
+      } else if (ev.action === 'test_reply') {
+        Toast.show({
+          type: 'success',
+          text1: 'Reply from SpellboundOS',
+          text2: ev.replyText || 'Quick reply received',
+          position: 'top',
+          visibilityTime: 3200,
+        });
+      }
+    });
+    return unsub;
   }, []);
 
   const loadSettings = async () => {
@@ -92,33 +110,14 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
       const backupTime = await BackupService.getInstance().getLastBackupTime();
       setLastBackupTime(backupTime);
 
-      if (Platform.OS === 'ios') {
-        try {
-          const hkSyncPref = await AsyncStorage.getItem('@runstr:healthkit_sync_enabled');
-          setHealthKitSyncEnabled(hkSyncPref !== 'false');
-          const { HealthKitService } = await import('../services/fitness/healthKitService');
-          const hkService = HealthKitService.getInstance();
-          const status = hkService.getStatus();
-          setHealthKitAuthorized(status.authorized);
-          setHealthKitLastSync(status.lastSyncAt ?? null);
-        } catch (hkError) {
-          console.warn('[Settings] HealthKit status load failed:', hkError);
-        }
-      }
-
-      if (Platform.OS === 'android') {
-        try {
-          const hcSyncPref = await AsyncStorage.getItem('@runstr:healthconnect_sync_enabled');
-          setHealthConnectSyncEnabled(hcSyncPref !== 'false');
-          const { default: hcService } = await import('../services/fitness/healthConnectService');
-          const status = hcService.getStatus();
-          setHealthConnectAvailable(status.available);
-          setHealthConnectAuthorized(status.authorized);
-          setHealthConnectLastSync(status.lastSyncAt ?? null);
-        } catch (hcError) {
-          console.warn('[Settings] Health Connect status load failed:', hcError);
-        }
-      }
+      const [sbInstalled, sbAlerts, sbCount] = await Promise.all([
+        spellboundNotificationService.isSpellboundFitInstalled(),
+        spellboundNotificationService.isWatchAlertsEnabled(),
+        spellboundImportService.getImportedCount(),
+      ]);
+      setSpellboundFitInstalled(sbInstalled);
+      setSpellboundWatchAlertsEnabled(sbAlerts);
+      setSpellboundImportedCount(sbCount);
     } catch (error) {
       console.error('Error loading settings:', error);
     }
@@ -148,62 +147,93 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     }
   };
 
-  const handleHealthKitSyncToggle = async (enabled: boolean) => {
+  const handleSpellboundWatchAlertsToggle = async (enabled: boolean) => {
     try {
       if (enabled) {
-        const { HealthKitService } = await import('../services/fitness/healthKitService');
-        const hkService = HealthKitService.getInstance();
-        const result = await hkService.requestPermissions();
-        if (result.success) {
-          await AsyncStorage.setItem('@runstr:healthkit_sync_enabled', 'true');
-          setHealthKitSyncEnabled(true);
-          setHealthKitAuthorized(true);
-        } else {
-          showAlert('Apple Health Access',
-            'RUNSTR needs access to Apple Health to sync your workouts automatically.\n\n' +
-            'You can enable this in Settings > Privacy & Security > Health > RUNSTR.',
-            [{ text: 'OK' }]);
-        }
-      } else {
-        await AsyncStorage.setItem('@runstr:healthkit_sync_enabled', 'false');
-        setHealthKitSyncEnabled(false);
-      }
-    } catch (error) {
-      console.error('[Settings] HealthKit sync toggle error:', error);
-    }
-  };
-
-  const handleHealthConnectSyncToggle = async (enabled: boolean) => {
-    try {
-      if (enabled) {
-        const { default: hcService } = await import('../services/fitness/healthConnectService');
-        if (!hcService.getStatus().available) {
+        const perm = await spellboundNotificationService.requestNotificationPermission();
+        if (perm !== 'granted') {
           showAlert(
-            'Health Connect Unavailable',
-            'Health Connect is not installed or not supported on this device. Install it from the Play Store, then try again.',
+            'Notification Permission Needed',
+            'Enable Android notifications for Kratos so SpellboundFit can mirror split and workout alerts to SpellboundOS.',
             [{ text: 'OK' }]
           );
           return;
         }
-        const result = await hcService.requestPermissions();
-        if (result.success) {
-          await AsyncStorage.setItem('@runstr:healthconnect_sync_enabled', 'true');
-          setHealthConnectSyncEnabled(true);
-          setHealthConnectAuthorized(true);
-        } else {
-          showAlert(
-            'Health Connect Access',
-            'RUNSTR needs access to Health Connect to sync your workouts automatically.\n\n' +
-              'Open Health Connect from your device settings to grant permission, then try again.',
-            [{ text: 'OK' }]
-          );
-        }
+      }
+      await spellboundNotificationService.setWatchAlertsEnabled(enabled);
+      setSpellboundWatchAlertsEnabled(enabled);
+      Toast.show({
+        type: 'success',
+        text1: enabled ? 'SpellboundOS Alerts On' : 'SpellboundOS Alerts Off',
+        position: 'bottom',
+        visibilityTime: 2000,
+      });
+    } catch (error) {
+      console.error('[Settings] SpellboundOS watch alerts toggle error:', error);
+    }
+  };
+
+  const handlePingSpellboundWatch = async () => {
+    try {
+      const perm = await spellboundNotificationService.requestNotificationPermission();
+      if (perm !== 'granted') {
+        showAlert(
+          'Notification Permission Needed',
+          'Grant Android notification permission so SpellboundFit can forward the test ping to SpellboundOS.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+      const ok = await spellboundNotificationService.sendWatchTestPing();
+      Toast.show({
+        type: ok ? 'success' : 'error',
+        text1: ok ? 'Ping Sent to SpellboundOS' : 'Could not send watch ping',
+        text2: ok ? 'Tap Confirm or Reply on your watch to test two-way sync.' : undefined,
+        position: 'top',
+        visibilityTime: 3000,
+      });
+    } catch (error) {
+      console.error('[Settings] Watch ping error:', error);
+    }
+  };
+
+  const handleImportSpellboundFromClipboard = async () => {
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (!text || !text.trim()) {
+        showAlert(
+          'Clipboard Empty',
+          'Copy a SpellboundOS workout JSON bundle (spellbound.runstr.workout.v1) or local kind 1301 draft from SpellboundFit, then tap Import.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      const outcome = await spellboundImportService.importJsonPayload(text.trim());
+      if (outcome.status === 'IMPORTED_LOCAL') {
+        const count = await spellboundImportService.getImportedCount();
+        setSpellboundImportedCount(count);
+        Toast.show({
+          type: 'success',
+          text1: 'SpellboundOS Workout Imported',
+          text2: 'Saved locally — publish to Nostr from History whenever ready.',
+          position: 'top',
+          visibilityTime: 3000,
+        });
+      } else if (outcome.status === 'DUPLICATE_UUID_SKIPPED') {
+        Toast.show({
+          type: 'info',
+          text1: 'Already Imported',
+          text2: 'This SpellboundOS workout UUID is already in your local history.',
+          position: 'top',
+          visibilityTime: 2500,
+        });
       } else {
-        await AsyncStorage.setItem('@runstr:healthconnect_sync_enabled', 'false');
-        setHealthConnectSyncEnabled(false);
+        showAlert('Invalid SpellboundOS Payload', outcome.reason, [{ text: 'OK' }]);
       }
     } catch (error) {
-      console.error('[Settings] Health Connect sync toggle error:', error);
+      console.error('[Settings] SpellboundOS import error:', error);
+      showAlert('Import Failed', 'Could not read or save the workout payload.', [{ text: 'OK' }]);
     }
   };
 
@@ -359,11 +389,13 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     ttsSettings,
     showExportModal, setShowExportModal, showImportModal, setShowImportModal,
     autoBackupEnabled, lastBackupTime, isRefreshing,
-    healthKitSyncEnabled, healthKitAuthorized, healthKitLastSync,
-    healthConnectSyncEnabled, healthConnectAvailable, healthConnectAuthorized, healthConnectLastSync,
+    spellboundFitInstalled, spellboundWatchAlertsEnabled, spellboundImportedCount,
     alert, hideAlert,
-    handleTTSSettingChange, handleAutoBackupToggle, handleHealthKitSyncToggle,
-    handleHealthConnectSyncToggle, handleBack,
+    handleTTSSettingChange, handleAutoBackupToggle,
+    handleSpellboundWatchAlertsToggle,
+    handlePingSpellboundWatch,
+    handleImportSpellboundFromClipboard,
+    handleBack,
     handleSignOut, handleDeleteAccount, handleRefresh,
     handleBackupPassword, handleCopyNpub, handleCopyAgentPrompt,
   };

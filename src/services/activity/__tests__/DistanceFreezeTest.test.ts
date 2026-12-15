@@ -8,28 +8,20 @@ import { GPSDataGenerator, GPSPoint } from './GPSDataGenerator';
 // Mock React Native modules
 jest.mock('react-native', () => ({
   Platform: {
-    OS: 'ios',
+    OS: 'android',
+    Version: 34,
   },
   AppState: {
     addEventListener: jest.fn(),
     removeEventListener: jest.fn(),
   },
+  NativeModules: {},
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   setItem: jest.fn(() => Promise.resolve()),
   getItem: jest.fn(() => Promise.resolve(null)),
   removeItem: jest.fn(() => Promise.resolve()),
-}));
-
-jest.mock('expo-location', () => ({
-  requestForegroundPermissionsAsync: jest.fn(() =>
-    Promise.resolve({ status: 'granted' })
-  ),
-  watchPositionAsync: jest.fn(),
-  Accuracy: {
-    BestForNavigation: 1,
-  },
 }));
 
 jest.mock('expo-keep-awake', () => ({

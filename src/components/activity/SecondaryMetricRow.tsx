@@ -1,6 +1,5 @@
 /**
- * SecondaryMetricRow - Row of 2-3 smaller metrics below the hero metric
- * Used for pace/elevation, distance/elevation, etc.
+ * SecondaryMetricRow - Sculpted basalt metric tiles for live workout HUD
  */
 
 import React from 'react';
@@ -15,7 +14,7 @@ export interface SecondaryMetric {
 }
 
 interface SecondaryMetricRowProps {
-  metrics: SecondaryMetric[]; // 2 or 3 items
+  metrics: SecondaryMetric[];
 }
 
 export const SecondaryMetricRow: React.FC<SecondaryMetricRowProps> = ({
@@ -23,21 +22,14 @@ export const SecondaryMetricRow: React.FC<SecondaryMetricRowProps> = ({
 }) => {
   return (
     <View style={styles.container}>
-      {metrics.map((metric, index) => (
-        <View
-          key={metric.label}
-          style={[
-            styles.metricCard,
-            index < metrics.length - 1 && styles.metricCardWithMargin,
-          ]}
-        >
-          <Ionicons
-            name={metric.icon}
-            size={18}
-            color={theme.colors.textMuted}
-            style={styles.icon}
-          />
-          <Text style={styles.value}>{metric.value}</Text>
+      {metrics.map((metric) => (
+        <View key={metric.label} style={styles.metricCard}>
+          <View style={styles.iconCircle}>
+            <Ionicons name={metric.icon} size={16} color={theme.colors.violetBright} />
+          </View>
+          <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit>
+            {metric.value}
+          </Text>
           <Text style={styles.label}>{metric.label}</Text>
         </View>
       ))}
@@ -48,36 +40,43 @@ export const SecondaryMetricRow: React.FC<SecondaryMetricRowProps> = ({
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingHorizontal: 16,
+    gap: 10,
     marginBottom: 16,
   },
   metricCard: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '44%',
     backgroundColor: theme.colors.card,
-    borderRadius: 12,
-    paddingVertical: 16,
+    borderRadius: 16,
+    paddingVertical: 14,
     paddingHorizontal: 12,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  metricCardWithMargin: {
-    marginRight: 12,
-  },
-  icon: {
-    marginBottom: 6,
+  iconCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: theme.colors.violetMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   value: {
-    fontSize: 22,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-    marginBottom: 2,
+    fontSize: 21,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    marginBottom: 3,
+    fontVariant: ['tabular-nums'],
   },
   label: {
-    fontSize: 12,
-    fontWeight: theme.typography.weights.medium,
+    fontSize: 10,
+    fontWeight: '700',
     color: theme.colors.textMuted,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 1.1,
   },
 });

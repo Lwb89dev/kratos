@@ -1,6 +1,5 @@
 /**
- * TexturedBackground - Subtle dark gradient background.
- * Drop-in replacement for SafeAreaView with a dark radial-style gradient.
+ * TexturedBackground - Deep Obsidian & Atmospheric Nostr Violet gradient backdrop.
  */
 
 import React from 'react';
@@ -21,8 +20,8 @@ export const TexturedBackground: React.FC<TexturedBackgroundProps> = ({
   return (
     <SafeAreaView style={styles.container} edges={edges}>
       <LinearGradient
-        colors={['#0d0d0d', '#000000', '#050505', '#000000']}
-        locations={[0, 0.4, 0.7, 1]}
+        colors={['#150E29', '#0B0914', '#07060B', '#050408']}
+        locations={[0, 0.28, 0.68, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}

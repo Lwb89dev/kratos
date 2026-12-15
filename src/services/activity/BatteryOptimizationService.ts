@@ -4,18 +4,18 @@
  */
 
 import * as Battery from 'expo-battery';
-import { theme } from '../../styles/theme';
-import * as Location from 'expo-location';
 import * as IntentLauncher from 'expo-intent-launcher';
-import * as Application from 'expo-application';
 import { Platform, Alert, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getActivityConfig } from '../../config/activities';
+import type { AospTrackingOptions } from '../native/AospLocationService';
+
+const KRATOS_PACKAGE_ID = 'dev.spellboundfit.kratos';
 
 export type BatteryMode = 'high_accuracy' | 'balanced' | 'battery_saver';
 
 export interface BatteryOptimizationConfig {
   mode: BatteryMode;
-  accuracy: Location.Accuracy;
   timeInterval: number;
   distanceInterval: number;
   description: string;
@@ -24,24 +24,21 @@ export interface BatteryOptimizationConfig {
 const BATTERY_CONFIGS: Record<BatteryMode, BatteryOptimizationConfig> = {
   high_accuracy: {
     mode: 'high_accuracy',
-    accuracy: Location.Accuracy.BestForNavigation,
     timeInterval: 2000, // 2 seconds
-    distanceInterval: 3, // 3 meters (improved accuracy for running)
-    description: 'Maximum accuracy, higher battery usage',
+    distanceInterval: 3, // 3 meters
+    description: 'Maximum AOSP GPS accuracy, higher battery usage',
   },
   balanced: {
     mode: 'balanced',
-    accuracy: Location.Accuracy.Balanced,
     timeInterval: 5000, // 5 seconds
     distanceInterval: 10, // 10 meters
     description: 'Good accuracy with moderate battery usage',
   },
   battery_saver: {
     mode: 'battery_saver',
-    accuracy: Location.Accuracy.Low,
     timeInterval: 10000, // 10 seconds
     distanceInterval: 20, // 20 meters
-    description: 'Extended battery life, reduced accuracy',
+    description: 'Extended battery life, reduced GPS polling rate',
   },
 };
 
@@ -146,53 +143,22 @@ export class BatteryOptimizationService {
   /**
    * Get location options for current battery mode
    */
-  getLocationOptions(
-    activityType: 'running' | 'walking' | 'cycling'
-  ): Location.LocationTaskOptions {
+  getLocationOptions(activityType: string): AospTrackingOptions {
     const config = BATTERY_CONFIGS[this.currentMode];
+    const activity = getActivityConfig(activityType);
 
-    // Adjust based on activity type
-    let timeInterval = config.timeInterval;
-    let distanceInterval = config.distanceInterval;
+    let timeInterval = Math.max(config.timeInterval, activity.gps.timeIntervalMs);
+    let distanceInterval = Math.max(config.distanceInterval, activity.gps.distanceIntervalM);
 
-    switch (activityType) {
-      case 'walking':
-        // Walking can use less frequent updates
-        timeInterval = Math.min(timeInterval * 1.5, 15000);
-        distanceInterval = Math.min(distanceInterval * 1.5, 30);
-        break;
-      case 'cycling':
-        // Cycling needs more frequent updates for speed
-        timeInterval = Math.max(timeInterval * 0.8, 1000);
-        break;
+    if (activity.category === 'bike') {
+      timeInterval = Math.max(Math.round(timeInterval * 0.8), 1000);
     }
 
-    // Activity-specific notification messages
-    const activityNames = {
-      running: 'Run',
-      walking: 'Walk',
-      cycling: 'Ride',
-    };
-
     return {
-      accuracy: config.accuracy,
       timeInterval,
       distanceInterval,
-      mayShowUserSettingsDialog: false,
-      // iOS-specific: Use fitness-optimized GPS algorithms
-      activityType: Location.ActivityType.Fitness,
-      // iOS-specific: Don't auto-pause during workouts
-      pausesUpdatesAutomatically: false,
-      // iOS-specific: Show blue bar when tracking in background (user transparency)
-      showsBackgroundLocationIndicator: true,
-      // Android-specific: Foreground service to prevent Doze Mode from stopping tracking
-      foregroundService: {
-        notificationTitle: 'RUNSTR - Activity Tracking',
-        notificationBody: `Tracking your ${activityNames[
-          activityType
-        ].toLowerCase()} in progress`,
-        notificationColor: theme.colors.primary,
-      },
+      notificationTitle: `Kratos — ${activity.label}`,
+      notificationBody: `Tracking ${activity.label.toLowerCase()} via AOSP GPS`,
     };
   }
 
@@ -394,9 +360,9 @@ export class BatteryOptimizationService {
     return new Promise((resolve) => {
       Alert.alert(
         'Background Tracking Required',
-        'To accurately track your workouts while using other apps (like music players), RUNSTR needs to be exempted from battery optimization.\n\n' +
+        'To accurately track your workouts while using other apps (like music players), Kratos needs to be exempted from battery optimization.\n\n' +
           'This allows GPS to continue working when the app is in the background.\n\n' +
-          'You will be taken to Android settings to enable "Unrestricted" battery mode for RUNSTR.',
+          'You will be taken to Android settings to enable "Unrestricted" battery mode for Kratos.',
         [
           {
             text: 'Not Now',
@@ -423,8 +389,7 @@ export class BatteryOptimizationService {
 
                 // Open Android battery optimization settings for this specific app
                 // Uses the proper intent action with package data
-                const packageName =
-                  Application.applicationId || 'com.anonymous.runstr.project';
+                const packageName = KRATOS_PACKAGE_ID;
 
                 try {
                   // Try the direct REQUEST_IGNORE_BATTERY_OPTIMIZATIONS intent first
@@ -490,15 +455,14 @@ export class BatteryOptimizationService {
 
     Alert.alert(
       'Background Tracking Issue Detected',
-      'RUNSTR may have been paused by Android battery optimization.\n\n' +
-        'Tap "Fix Now" to enable unrestricted battery mode for RUNSTR.',
+      'Kratos may have been paused by Android battery optimization.\n\n' +
+        'Tap "Fix Now" to enable unrestricted battery mode for Kratos.',
       [
         { text: 'Dismiss', style: 'cancel' },
         {
           text: 'Fix Now',
           onPress: async () => {
-            const packageName =
-              Application.applicationId || 'com.anonymous.runstr.project';
+            const packageName = KRATOS_PACKAGE_ID;
             try {
               await IntentLauncher.startActivityAsync(
                 IntentLauncher.ActivityAction

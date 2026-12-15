@@ -55,7 +55,7 @@ export const ThemedSwitch: React.FC<ThemedSwitchProps> = ({
         styles.track,
         // ON: orange-tinted track. OFF: neutral dark track. Either way the
         // solid bright-orange thumb stays clearly visible.
-        { backgroundColor: value ? 'rgba(255, 157, 66, 0.30)' : theme.colors.switchTrackOff },
+        { backgroundColor: value ? 'rgba(139, 92, 246, 0.36)' : theme.colors.switchTrackOff },
         disabled && styles.disabled,
       ]}
     >

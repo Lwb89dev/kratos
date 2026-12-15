@@ -1,13 +1,15 @@
 /**
- * BottomTabNavigator - Main navigation for authenticated users
- * Two tabs: Home (ProfileScreen: tracker) and Leaderboard (weekly running
- * leaderboard from Nostr). Icon-only tab bar, as in v1.9.9.
+ * BottomTabNavigator - Kratos primary navigation with custom zero-clipping Obsidian Tab Bar.
  */
 
 import React from 'react';
 import { Text, View, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../styles/theme';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { LeaderboardScreen } from '../screens/LeaderboardScreen';
@@ -18,33 +20,89 @@ export type BottomTabParamList = {
   Leaderboard: undefined;
 };
 
-const TAB_ICONS: Record<keyof BottomTabParamList, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
-  Home: ['person', 'person-outline'],
-  Leaderboard: ['trophy', 'trophy-outline'],
+const TAB_META: Record<
+  keyof BottomTabParamList,
+  {
+    label: string;
+    activeIcon: keyof typeof Ionicons.glyphMap;
+    inactiveIcon: keyof typeof Ionicons.glyphMap;
+  }
+> = {
+  Home: {
+    label: 'TRAIN',
+    activeIcon: 'flash',
+    inactiveIcon: 'flash-outline',
+  },
+  Leaderboard: {
+    label: 'ARENA',
+    activeIcon: 'trophy',
+    inactiveIcon: 'trophy-outline',
+  },
 };
 
 const Tab = createBottomTabNavigator<BottomTabParamList>();
+
+const KratosTabBar: React.FC<BottomTabBarProps> = ({ state, descriptors, navigation }) => {
+  const insets = useSafeAreaInsets();
+
+  return (
+    <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      {state.routes.map((route, index) => {
+        const isFocused = state.index === index;
+        const meta = TAB_META[route.name as keyof BottomTabParamList];
+        const { options } = descriptors[route.key];
+
+        const onPress = () => {
+          const event = navigation.emit({
+            type: 'tabPress',
+            target: route.key,
+            canPreventDefault: true,
+          });
+          if (!isFocused && !event.defaultPrevented) {
+            navigation.navigate(route.name);
+          }
+        };
+
+        return (
+          <TouchableOpacity
+            key={route.key}
+            accessibilityRole="button"
+            accessibilityState={isFocused ? { selected: true } : {}}
+            accessibilityLabel={options.tabBarAccessibilityLabel}
+            onPress={onPress}
+            activeOpacity={0.8}
+            style={styles.tabSlot}
+          >
+            <View style={[styles.tabPill, isFocused && styles.tabPillActive]}>
+              <Ionicons
+                name={isFocused ? meta.activeIcon : meta.inactiveIcon}
+                size={18}
+                color={isFocused ? '#FFFFFF' : theme.colors.textMuted}
+              />
+              <Text style={[styles.tabLabel, isFocused && styles.tabLabelActive]}>
+                {meta.label}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+};
 
 export const BottomTabNavigator: React.FC = () => {
   const { user, error, refresh } = useNavigationData();
 
   return (
     <Tab.Navigator
-      screenOptions={({ route }) => ({
+      tabBar={(props) => <KratosTabBar {...props} />}
+      screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
-        tabBarActiveTintColor: theme.colors.text,
-        tabBarInactiveTintColor: theme.colors.textMuted,
-        tabBarShowLabel: false,
         sceneStyle: { backgroundColor: theme.colors.background },
-        tabBarIcon: ({ focused, color, size }) => {
-          const [active, inactive] = TAB_ICONS[route.name];
-          return <Ionicons name={focused ? active : inactive} size={size || 24} color={color} />;
-        },
-      })}
+      }}
       initialRouteName="Home"
     >
-      <Tab.Screen name="Home" options={{ title: 'Home', tabBarAccessibilityLabel: 'Home' }}>
+      <Tab.Screen name="Home" options={{ title: 'Train', tabBarAccessibilityLabel: 'Train' }}>
         {() =>
           user ? (
             <ProfileScreen user={user} onRefresh={refresh} />
@@ -64,7 +122,7 @@ export const BottomTabNavigator: React.FC = () => {
       <Tab.Screen
         name="Leaderboard"
         component={LeaderboardScreen}
-        options={{ title: 'Leaderboard', tabBarAccessibilityLabel: 'Leaderboard', lazy: true }}
+        options={{ title: 'Arena', tabBarAccessibilityLabel: 'Arena Leaderboard', lazy: true }}
       />
     </Tab.Navigator>
   );
@@ -72,13 +130,41 @@ export const BottomTabNavigator: React.FC = () => {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: theme.colors.background,
-    borderTopWidth: 0, // no white line on Android
+    flexDirection: 'row',
+    backgroundColor: '#0B0A12',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(139, 92, 246, 0.18)',
     paddingTop: 10,
-    paddingBottom: 10,
-    height: 85,
-    elevation: 0,
-    shadowOpacity: 0,
+    paddingHorizontal: 16,
+  },
+  tabSlot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 999,
+    minWidth: 132,
+  },
+  tabPillActive: {
+    backgroundColor: 'rgba(139, 92, 246, 0.24)',
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.5)',
+  },
+  tabLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    color: theme.colors.textMuted,
+  },
+  tabLabelActive: {
+    color: '#FFFFFF',
   },
   loadingContainer: {
     flex: 1,
@@ -89,20 +175,20 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     color: theme.colors.text,
-    fontSize: 16,
+    fontSize: 15,
     textAlign: 'center',
     marginTop: 16,
     marginBottom: 16,
   },
   retryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    backgroundColor: theme.colors.border,
-    borderRadius: 8,
+    paddingHorizontal: 24,
+    paddingVertical: 11,
+    backgroundColor: theme.colors.accent,
+    borderRadius: 12,
   },
   retryText: {
-    color: theme.colors.text,
+    color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: theme.typography.weights.semiBold,
+    fontWeight: '700',
   },
 });

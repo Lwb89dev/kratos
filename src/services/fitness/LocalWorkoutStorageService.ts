@@ -45,14 +45,19 @@ export interface LocalWorkout {
   distance?: number; // meters
   calories?: number; // NEW: Estimated or actual calorie burn/intake
   steps?: number; // Step count (for daily steps workouts)
-  source: 'gps_tracker' | 'manual_entry' | 'daily_steps' | 'imported_nostr' | 'health_connect' | 'healthkit';
+  source: 'gps_tracker' | 'manual_entry' | 'daily_steps' | 'imported_nostr' | 'spellboundos';
 
   // GPS-specific fields
-  elevation?: number; // meters
+  elevation?: number; // meters (D+ gain)
+  elevationLoss?: number; // meters (D- loss)
   pace?: number; // minutes per km
-  speed?: number; // km/h
+  speed?: number; // avg km/h
+  maxSpeed?: number; // max km/h
   splits?: Split[];
   raceDistance?: string; // Race preset (e.g., '5k', '10k', 'half', 'marathon')
+  spellboundUuid?: string; // Stable RFC 4122 UUID from SpellboundOS
+  spellboundOrigin?: string; // e.g. 'spellboundos-pw3'
+  sensorProvenance?: string;
 
   // Manual entry fields
   reps?: number;
@@ -258,17 +263,20 @@ export class LocalWorkoutStorageService {
     distance: number; // meters
     duration: number; // seconds
     calories: number;
-    elevation?: number; // meters
+    elevation?: number; // meters (D+)
+    elevationLoss?: number; // meters (D-)
     pace?: number; // minutes per km
-    speed?: number; // km/h
+    speed?: number; // avg km/h
+    maxSpeed?: number; // max km/h
     splits?: Split[];
     raceDistance?: string; // Race preset (e.g., '5k', '10k', 'half', 'marathon')
     // Optional: GPS coordinates for weather lookup
     startLatitude?: number;
     startLongitude?: number;
-    // Optional: Route tagging
+    // Optional: Route tagging & watch note
     routeId?: string;
     routeLabel?: string;
+    notes?: string;
   }): Promise<SaveGPSWorkoutResult> {
     try {
       const workoutId = await this.generateWorkoutId();
@@ -289,13 +297,16 @@ export class LocalWorkoutStorageService {
         distance: workout.distance,
         calories: workout.calories,
         elevation: workout.elevation,
+        elevationLoss: workout.elevationLoss,
         pace: workout.pace,
         speed: workout.speed,
+        maxSpeed: workout.maxSpeed,
         splits: workout.splits,
         raceDistance: workout.raceDistance,
         weather, // Add weather data
         routeId: workout.routeId,
         routeLabel: workout.routeLabel,
+        notes: workout.notes,
         source: 'gps_tracker',
         createdAt: now,
         syncedToNostr: false,
@@ -313,6 +324,62 @@ export class LocalWorkoutStorageService {
       console.error('❌ Failed to save GPS workout:', error);
       throw error;
     }
+  }
+
+  /**
+   * Save a local-first workout imported from SpellboundOS / SpellboundFit.
+   * Deduplicates strictly by `workoutUuid` and never auto-publishes to Nostr.
+   */
+  async saveSpellboundWorkout(params: {
+    workoutUuid: string;
+    type: WorkoutType;
+    startTime: string;
+    endTime: string;
+    duration: number;
+    distance?: number;
+    elevation?: number;
+    elevationLoss?: number;
+    steps?: number;
+    heartRateAvg?: number;
+    notes?: string;
+    origin?: string;
+    sensorProvenance?: string;
+  }): Promise<string> {
+    const workoutId = `spellbound_${params.workoutUuid}`;
+    const now = new Date().toISOString();
+    const distanceKm = (params.distance || 0) / 1000;
+    const speedKmh =
+      distanceKm > 0 && params.duration > 0
+        ? distanceKm / (params.duration / 3600)
+        : undefined;
+    const paceMinPerKm =
+      distanceKm > 0 && params.duration > 0
+        ? params.duration / 60 / distanceKm
+        : undefined;
+
+    const localWorkout: LocalWorkout = {
+      id: workoutId,
+      type: params.type,
+      startTime: params.startTime,
+      endTime: params.endTime,
+      duration: params.duration,
+      distance: params.distance,
+      elevation: params.elevation,
+      elevationLoss: params.elevationLoss,
+      steps: params.steps,
+      pace: paceMinPerKm,
+      speed: speedKmh,
+      notes: params.notes,
+      source: 'spellboundos',
+      spellboundUuid: params.workoutUuid,
+      spellboundOrigin: params.origin || 'spellboundos',
+      sensorProvenance: params.sensorProvenance,
+      createdAt: now,
+      syncedToNostr: false,
+    };
+
+    await this.saveWorkout(localWorkout);
+    return workoutId;
   }
 
   /**

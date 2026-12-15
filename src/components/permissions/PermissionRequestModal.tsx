@@ -363,7 +363,7 @@ const styles = StyleSheet.create({
   errorContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 123, 28, 0.1)',
+    backgroundColor: 'rgba(139, 92, 246, 0.14)',
     borderWidth: 1,
     borderColor: theme.colors.text,
     borderRadius: 8,

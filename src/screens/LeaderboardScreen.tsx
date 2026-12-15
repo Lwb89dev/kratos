@@ -1,8 +1,5 @@
 /**
- * LeaderboardScreen - weekly running leaderboard (Leaderboard tab).
- *
- * Paints the last board from cache, then refreshes from relays every time
- * the tab gains focus, and on pull-to-refresh. Data: NostrLeaderboardService.
+ * LeaderboardScreen - Kratos Arena weekly Nostr leaderboard
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { theme } from '../styles/theme';
 import { TopBar } from '../components/ui/TopBar';
+import { TexturedBackground } from '../components/ui/TexturedBackground';
 import { OstrichRefreshScrollView } from '../components/ui/OstrichRefreshScrollView';
 import { LeaderboardCard } from '../components/leaderboard/LeaderboardCard';
 import {
@@ -64,37 +62,50 @@ export const LeaderboardScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <TopBar />
-      <OstrichRefreshScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshing={refreshing}
-        onRefresh={onPullToRefresh}
-      >
-        <Text style={styles.heading}>This week</Text>
-        <Text style={styles.subheading}>Fastest runs since Monday, from Nostr</Text>
-
-        {loading && boards.length === 0 ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={theme.colors.accent} />
-          </View>
-        ) : boards.length === 0 ? (
-          <View style={styles.center}>
-            <Ionicons name="trophy-outline" size={56} color={theme.colors.accent} />
-            <Text style={styles.emptyTitle}>No runs yet this week</Text>
-            <Text style={styles.emptyText}>
-              Finish a 5K or longer and you'll show up here.
+      <TexturedBackground edges={[]}>
+        <TopBar />
+        <OstrichRefreshScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshing={refreshing}
+          onRefresh={onPullToRefresh}
+        >
+          <View style={styles.heroHeader}>
+            <View style={styles.eyebrowPill}>
+              <Ionicons name="flame" size={12} color={theme.colors.gold} />
+              <Text style={styles.eyebrowText}>WEEKLY NOSTR ARENA</Text>
+            </View>
+            <Text style={styles.heading}>Standings</Text>
+            <Text style={styles.subheading}>
+              Fastest verified kind 1301 runs since Monday across relays
             </Text>
           </View>
-        ) : (
-          <View style={styles.boards}>
-            {boards.map((b) => (
-              <LeaderboardCard key={b.key} board={b} currentUserNpub={myNpub} />
-            ))}
-          </View>
-        )}
-      </OstrichRefreshScrollView>
+
+          {loading && boards.length === 0 ? (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color={theme.colors.accent} />
+              <Text style={styles.loadingHint}>Querying Nostr relays...</Text>
+            </View>
+          ) : boards.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIconBadge}>
+                <Ionicons name="trophy-outline" size={40} color={theme.colors.violetBright} />
+              </View>
+              <Text style={styles.emptyTitle}>The Arena awaits</Text>
+              <Text style={styles.emptyText}>
+                Complete and publish a 5K+ run this week to claim your spot on the Nostr board.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.boards}>
+              {boards.map((b) => (
+                <LeaderboardCard key={b.key} board={b} currentUserNpub={myNpub} />
+              ))}
+            </View>
+          )}
+        </OstrichRefreshScrollView>
+      </TexturedBackground>
     </SafeAreaView>
   );
 };
@@ -111,37 +122,83 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 40,
   },
+  heroHeader: {
+    marginBottom: 18,
+  },
+  eyebrowPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: theme.colors.violetMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+    marginBottom: 8,
+  },
+  eyebrowText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: theme.colors.violetBright,
+    letterSpacing: 1.4,
+  },
   heading: {
-    fontSize: 22,
-    fontWeight: theme.typography.weights.semiBold,
-    color: theme.colors.text,
+    fontSize: 28,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    letterSpacing: -0.4,
   },
   subheading: {
     fontSize: 13,
     color: theme.colors.textMuted,
     marginTop: 4,
-    marginBottom: 16,
+    lineHeight: 18,
   },
   boards: {
-    gap: 12,
+    gap: 14,
   },
   center: {
     alignItems: 'center',
-    paddingHorizontal: 40,
-    paddingVertical: 48,
+    paddingVertical: 64,
+    gap: 12,
+  },
+  loadingHint: {
+    fontSize: 13,
+    color: theme.colors.textMuted,
+  },
+  emptyCard: {
+    alignItems: 'center',
+    backgroundColor: theme.colors.cardBackground,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: 28,
+    paddingVertical: 40,
+  },
+  emptyIconBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: theme.colors.violetMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: theme.typography.weights.semiBold,
-    color: theme.colors.text,
-    marginTop: 16,
+    fontSize: 19,
+    fontWeight: '800',
+    color: theme.colors.textBright,
     marginBottom: 8,
   },
   emptyText: {
-    fontSize: 15,
-    color: theme.colors.textMuted,
+    fontSize: 14,
+    color: theme.colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 21,
   },
 });
 

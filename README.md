@@ -1,144 +1,121 @@
-# RUNSTR
+<p align="center">
+  <img src="assets/images/icon.png" width="140" height="140" alt="Kratos Logo" />
+</p>
 
-**Cardio. Social. Rewards.**
+<h1 align="center">KRATOS</h1>
 
-RUNSTR is a cardio workout companion. Track your runs, walks, cycles, and hikes — or let them flow in passively from any device or app on Apple Health or Health Connect. Share your workouts, join captain-created events, and earn rewards for every workout you complete.
+<p align="center">
+  <strong>Sovereign, 100% De-Googled AOSP Multi-Sport Fitness Tracker on Nostr</strong><br/>
+  Pure Android GNSS • Zero Google Play Services • Two-Way SpellboundOS Watch Integration • NIP-101e
+</p>
 
-[![Website](https://img.shields.io/badge/Website-runstr.club-blue)](https://www.runstr.club/)
-[![iOS](https://img.shields.io/badge/iOS-App%20Store-black)](https://apps.apple.com/app/runstr)
-[![Android](https://img.shields.io/badge/Android-Zap.Store-green)](https://zap.store/)
-
----
-
-## Download
-
-| Platform | Link |
-|----------|------|
-| Website | [runstr.club](https://www.runstr.club/) |
-| iOS | [App Store](https://apps.apple.com/app/runstr) |
-| Android | [Zap.Store](https://zap.store/) |
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8B5CF6.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Android-100%25%20AOSP-22C55E.svg" alt="100% AOSP" />
+  <img src="https://img.shields.io/badge/Google%20Play%20Services-ZERO-EF4444.svg" alt="Zero GMS" />
+  <img src="https://img.shields.io/badge/Protocol-Nostr%20NIP--101e%20%2F%20NIP--55-A855F7.svg" alt="Nostr NIP-101e" />
+</p>
 
 ---
 
-## How It Works
+## Screenshots
 
-1. **Tap Start** — No account, no email, no sign-up form
-2. **Drop in a lightning address** — Or skip the field entirely if your Nostr profile already has one
-3. **Work out** — Use RUNSTR's GPS tracker, or any app connected to Apple Health / Health Connect
-4. **Earn rewards** — Every cardio workout earns a daily reward, sent to your lightning address
-5. **Level up** — Streaks raise your level. Place in events for extra rewards.
-
-Works in the background. Earn rewards without ever opening the app.
-
----
-
-## Core Features
-
-### Three Pillars: Workouts, Social, Rewards
-
-RUNSTR is built around a single loop — you do a cardio workout, you share it, you earn a reward. Everything else is supporting scaffolding.
-
-### Cardio Tracking
-
-Four activities, all GPS-tracked with real-time pace, distance, elevation, and per-kilometer splits:
-- **Run**
-- **Walk**
-- **Cycle**
-- **Hike**
-
-### Works With Everything
-
-Any device or app connected to Apple Health or Health Connect syncs automatically — Strava, Nike Run Club, Garmin, Apple Watch, Fitbit, Google Fit. On iOS, HealthKit background delivery wakes the app when a new workout appears. On Android, Health Connect syncs every fifteen minutes.
-
-### Rewards to Your Lightning Address
-
-Every completed cardio workout earns a daily reward. Placing in an event — whether the always-on daily leaderboard or a captain-created club event — earns extra. Rewards are sent via LNURL to the lightning address on file.
-
-If your Nostr profile has a lightning address attached, RUNSTR uses that by default — most users never have to fill in a field. There's no destination picker, no splits, no routing logic. The address is the address.
-
-### Events
-
-Daily leaderboards track the fastest 5K, 10K, Half Marathon, and Marathon times alongside daily steps — always active, updated in real time. Captains create club events from templates and all club members are automatically entered. Moving toward user-created events.
-
-### Social Feed
-
-A fitness-first social feed. Like, repost, comment, and zap on workout posts. Share your own workouts to the network.
-
-### Fitness Clubs
-
-Create a club with a dedicated page, real-time chat, and captain-hosted events. Club events use templates (5K, 10K, step challenge) and auto-enter all members. Captains earn rewards when their members work out.
-
-### Privacy by Default
-
-No email, no phone number, no real name required. Your identity is a cryptographic keypair on your device. Workout data stays local with encrypted backups. Private Mode lets you track without participating in any networked features.
+<p align="center">
+  <img src="assets/screenshots/login.png" width="250" alt="Kratos Onboarding" />
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/home.png" width="250" alt="Kratos Multi-Sport Tracker" />
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/arena.png" width="250" alt="Kratos Weekly Nostr Arena" />
+</p>
 
 ---
 
-## Technical Stack
+## Why Kratos?
 
-| Layer | Technology |
-|-------|-----------|
-| Framework | React Native + Expo + TypeScript |
-| Data Store | Supabase (workouts, events, leaderboards, rewards, clubs) |
-| Identity | Nostr via NDK (auth, profiles, encrypted backups) |
-| Rewards | LNURL protocol, routed to the user's lightning address |
-| Health Sync | Apple HealthKit (background delivery), Google Health Connect (periodic) |
-| State | Zustand + AsyncStorage (local-first, cache-first) |
+**Kratos** (`dev.spellboundfit.kratos`) is an independent, Android-only, strictly de-Googled fork of [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) rebuilt for GrapheneOS, LineageOS, CalyxOS, and stock AOSP devices.
+
+### Zero Google & Zero Proprietary Bloat
+- **0 Google Play Services (`com.google.android.gms`)** — hard-excluded in Gradle (`configurations.all`) and verified against `releaseRuntimeClasspath`.
+- **0 Firebase / FCM (`com.google.firebase`)** — all workout and social alerts use pure Android `NotificationCompat` channels.
+- **0 Health Connect & 0 MediaPipe** — removed completely along with all iOS / Apple HealthKit code.
+- **100% AOSP Hardware GNSS (`KratosLocationForegroundService`)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER` with AOSP `FUSED_PROVIDER` / `NETWORK_PROVIDER` fallback), `PARTIAL_WAKE_LOCK`, and thread-safe background location buffering (`KratosLocationBus`).
 
 ---
 
-## Development
+## 10 Outdoor Movement Sports
 
+Every discipline has its own GPS filter thresholds, primary metric (pace vs. speed), elevation smoothing (5-sample moving average + 3 m hysteresis for **D+** and **D-**), split interval, MET calorie model, and NIP-101e (`kind: 1301`) tagging:
+
+| Sport | Primary Metric | Split Interval | Race / Target Presets |
+| :--- | :--- | :--- | :--- |
+| **Running** | Pace (`min/km`) | 1 km | 5K, 10K, Half, Marathon |
+| **Fondo / Marathon** | Pace (`min/km`) | 1 km | Half, 30K, Marathon, Ultra 50K |
+| **Trail Running** | Pace + Elev D+/D- | 1 km | — |
+| **Road Cycling** | Speed (`km/h`) + Max | 5 km | — |
+| **Gravel** | Speed (`km/h`) + D+/D- | 5 km | — |
+| **MTB** | Speed (`km/h`) + D+/D- | 5 km | — |
+| **Hiking / Trekking** | Pace + Elev D+/D- | 1 km | — |
+| **Walking** | Pace (`min/km`) | 1 km | — |
+| **Nordic Skiing** | Pace / Speed + D+ | 1 km | — |
+| **Ski Touring (Skialp)** | Pace + Elev D+/D- | 1 km | — |
+
+---
+
+## Two-Way SpellboundOS & SpellboundFit Integration
+
+Kratos is engineered to interoperate natively and offline-first with **SpellboundFit** (`dev.spellboundfit`) and **SpellboundOS**:
+
+- **Live Watch Workout Control Card (`kratos_workout_watch_control`)**:
+  - Posted as a non-ongoing notification with stable `(tag, id)` so SpellboundFit's `WatchNotificationListener` mirrors and updates it in-place on SpellboundOS without notification spam (while the silent ongoing GPS service notification on `kratos_tracking_active` stays phone-only).
+  - Exposes 4 native Android `NotificationCompat.Action` buttons executed via `WatchNotificationListener.executeWatchAction()` back into `KratosWatchActionReceiver`:
+    - **Pause / Resume** — live pause/resume from the wrist
+    - **Lap** — marks a manual lap & sends instant lap feedback
+    - **Stop** — ends and saves the workout cleanly
+    - **Note** (`RemoteInput`) — voice-dictated or quick-reply note attached directly to the workout
+- **Interactive Workout Summary (`kratos_workout_summary`)**:
+  - Mirrors completed stats with **Publish Nostr** (`kind: 1301`), **Keep Local**, and **Add Note** watch actions.
+- **Test Watch Link (`Settings → Fitness Tracking → Ping Watch`)**:
+  - Sends an interactive `Confirm` / `Reply` test notification to verify the full round-trip loop with SpellboundOS.
+- **Local-First Workout Import (`spellbound.runstr.workout.v1`)**:
+  - Implements the offline `RunstrImportBridge` schema with RFC 4122 UUIDv4 validation, canonical SHA-256 checksum verification, duplicate-UUID ledger protection, and unsigned local NIP-101e draft import (never auto-publishes without user consent).
+
+---
+
+## Nostr Sovereignty
+
+- **Instant Local Identity** or **NIP-55 External Signer ([Amber](https://github.com/greenart7c3/Amber))** or encrypted on-device `nsec` import (Android Keystore).
+- **NIP-101e (`kind: 1301`) Workout Notes** with `client: Kratos`, `elevation_gain`, `elevation_loss`, `avg_speed`, and `max_speed`.
+- **Weekly Nostr Arena Leaderboard** aggregated directly from public relays.
+
+---
+
+## Building from Source
+
+### Prerequisites
+- Node.js 20+ and npm
+- OpenJDK 21
+- Android SDK (API 35, Build-Tools 35.0.0, NDK `26.1.10909125`)
+
+### Steps
 ```bash
-git clone https://github.com/RUNSTR-LLC/RUNSTR.git
-cd RUNSTR
-npm install --legacy-peer-deps
-npx expo start         # Start Metro bundler
-npm run typecheck      # TypeScript validation
-npm run lint           # Code linting
+npm install
+npm run typecheck
+npm test
+
+# Verify zero Google Play Services / Firebase in release dependency graph
+cd android
+./gradlew app:dependencies --configuration releaseRuntimeClasspath | grep -Ei "gms|firebase" || echo "ZERO GMS/FIREBASE"
+
+# Build standalone release APK (arm64-v8a)
+./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-iOS builds require Xcode — open `ios/RUNSTR.xcworkspace` and build from there. Do not use `npx expo start --ios`.
-
-### Project Structure
-```
-src/
-├── components/     # UI components (<500 lines each)
-├── screens/        # App screens
-├── services/       # Business logic & integrations
-├── store/          # Zustand state management
-├── types/          # TypeScript definitions
-└── utils/          # Helper functions
-```
-
-### Documentation
-- [North Star.md](./docs/North%20Star.md) — Product identity and direction
-- [ARCHITECTURE.md](./docs/ARCHITECTURE.md) — System architecture
-- [book/](./book/) — The RUNSTR Book
+The built APK is output to `android/app/build/outputs/apk/release/app-release.apk`.
 
 ---
 
-## Contributing
+## Upstream Attribution & License
 
-We welcome contributions. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Kratos is a fork of **[RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR)** by RUNSTR LLC (branched from `main` @ `e15543d7`), massively refactored to drop iOS and all Google/Firebase/Health Connect dependencies, introduce a pure-AOSP multi-sport tracking engine, integrate two-way SpellboundOS watch controls, and overhaul the visual design system.
 
-- Maximum 500 lines per file
-- TypeScript compilation required before PR merge
-- All features use live data, no mocks
-
----
-
-## Community
-
-- **Website**: [runstr.club](https://www.runstr.club/)
-- **GitHub Issues**: Bug reports and feature requests welcome
-
----
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
----
-
-**RUNSTR** — Cardio. Social. Rewards.
+Licensed under the **[MIT License](LICENSE)** — preserving the original RUNSTR LLC copyright notice alongside Kratos modifications.

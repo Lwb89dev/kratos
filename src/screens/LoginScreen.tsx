@@ -1,6 +1,6 @@
 /**
- * LoginScreen - Simple Nostr authentication screen
- * iOS-inspired design with direct AuthContext integration
+ * LoginScreen - Kratos sovereign Nostr onboarding & authentication
+ * Minimalist Spartan-Violet hero, instant local identity forge, Amber NIP-55, and nsec import.
  */
 
 import React, { useState } from 'react';
@@ -13,37 +13,31 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Image,
   ScrollView,
   Dimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../styles/theme';
 import { useAuth } from '../contexts/AuthContext';
 import { validateNsec } from '../utils/nostr';
+import { KratosBrandMark } from '../components/ui/KratosBrandMark';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const IS_SMALL_DEVICE = SCREEN_HEIGHT < 700;
+const IS_SMALL_DEVICE = SCREEN_HEIGHT < 720;
 
-interface LoginScreenProps {
-  // No callback needed - AuthContext handles everything
-}
+interface LoginScreenProps {}
 
 export const LoginScreen: React.FC<LoginScreenProps> = () => {
-  // Use AuthContext for direct authentication state management
   const { signIn, signUp, signInWithAmber } = useAuth();
-  const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
 
-  // Local state for UI only
   const [showInput, setShowInput] = useState(false);
   const [nsecInput, setNsecInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [amberStage, setAmberStage] = useState<string>('');
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  // Always show Amber button on Android - detection not reliable by design
 
   const handleShowInput = () => {
     setShowInput(true);
@@ -52,18 +46,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
 
   const handleNsecChange = (text: string) => {
     setNsecInput(text.trim());
-    if (error) {
-      setError(null);
-    }
+    if (error) setError(null);
   };
 
   const handleLogin = async () => {
     if (!nsecInput) {
-      setError('Please enter your nsec');
+      setError('Please enter your nsec key');
       return;
     }
 
-    // Validate nsec format
     if (!validateNsec(nsecInput)) {
       setError('That is not a valid nsec. It should start with "nsec1".');
       return;
@@ -73,23 +64,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
     setError(null);
 
     try {
-      console.log('LoginScreen: Attempting authentication with AuthContext...');
-
-      // Use AuthContext signIn - this automatically updates app state
       const result = await signIn(nsecInput);
-
-      if (result.success) {
-        console.log('✅ LoginScreen: Authentication successful');
-        // App.tsx will handle navigation to main app
-      } else {
-        console.error('❌ LoginScreen: Authentication failed:', result.error);
+      if (!result.success) {
         setError(result.error || 'Authentication failed. Please try again.');
       }
-    } catch (error) {
-      console.error('❌ LoginScreen: Authentication error:', error);
-      setError(
-        error instanceof Error ? error.message : 'An unexpected error occurred'
-      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An unexpected error occurred');
     } finally {
       setIsLoading(false);
     }
@@ -100,28 +80,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
     setError(null);
 
     try {
-      console.log(
-        'LoginScreen: Starting Nostr signup (generating new identity)...'
-      );
-
-      // Use AuthContext signUp - this generates a new identity and stores it
       const result = await signUp();
-
-      if (result.success) {
-        console.log('✅ LoginScreen: Signup successful - new identity created');
-        // nsec saved to secure storage
-        // App.tsx will detect auth change and show welcome modal on first launch
-      } else {
-        console.error('❌ LoginScreen: Signup failed:', result.error);
-        setError(
-          result.error || 'Failed to create identity. Please try again.'
-        );
+      if (!result.success) {
+        setError(result.error || 'Failed to create identity. Please try again.');
       }
-    } catch (error) {
-      console.error('❌ LoginScreen: Signup error:', error);
-      setError(
-        error instanceof Error ? error.message : 'An unexpected error occurred'
-      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An unexpected error occurred');
     } finally {
       setIsLoading(false);
     }
@@ -133,66 +97,40 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
     setAmberStage('Opening Amber...');
 
     try {
-      console.log('LoginScreen: Attempting Amber authentication...');
       const result = await signInWithAmber();
-
       if (result.success) {
-        console.log('✅ LoginScreen: Amber authentication successful');
-        setAmberStage('Success! Loading profile...');
+        setAmberStage('Connected! Loading profile...');
       } else {
-        console.error(
-          '❌ LoginScreen: Amber authentication failed:',
-          result.error
-        );
         setAmberStage('');
-
-        // Provide specific error guidance based on the error type
         if (result.error?.includes('timeout')) {
           setError(
-            'Amber request timed out.\n\n' +
-              'Please make sure to:\n' +
-              '1. Approve the request when Amber opens\n' +
-              '2. Grant all requested permissions\n' +
-              '3. Try again if you accidentally closed Amber'
+            'Amber request timed out.\nApprove the request in Amber and try again.'
           );
         } else if (
           result.error?.includes('not installed') ||
           result.error?.includes('not found')
         ) {
           setError(
-            'Amber not found. Install it from:\n\n' +
-              'F-Droid or GitHub (search "Amber Nostr")'
+            'Amber signer not found. Install Amber from F-Droid or GitHub.'
           );
         } else if (result.error?.includes('permission')) {
           setError(
-            'Please grant all requested permissions in Amber to use RUNSTR.\n\n' +
-              'RUNSTR needs permission to sign your runs and profile updates.'
+            'Grant signing permissions in Amber so Kratos can sign your workouts.'
           );
         } else {
-          setError(
-            result.error || 'Amber authentication failed. Please try again.'
-          );
+          setError(result.error || 'Amber authentication failed. Please try again.');
         }
       }
-    } catch (error) {
-      console.error('❌ LoginScreen: Amber authentication error:', error);
+    } catch (err) {
       setAmberStage('');
-      const errorMessage =
-        error instanceof Error ? error.message : 'An unexpected error occurred';
-
-      if (errorMessage.includes('Could not open Amber')) {
-        setError(
-          'Could not open Amber. Make sure:\n' +
-            '1. Amber is installed\n' +
-            '2. You have created or imported a key in Amber\n' +
-            '3. Amber is not restricted by device policies'
-        );
-      } else {
-        setError(errorMessage);
-      }
+      const msg = err instanceof Error ? err.message : 'An unexpected error occurred';
+      setError(
+        msg.includes('Could not open Amber')
+          ? 'Could not open Amber. Ensure Amber is installed with a configured key.'
+          : msg
+      );
     } finally {
       setIsLoading(false);
-      // Clear stage after a delay
       setTimeout(() => setAmberStage(''), 2000);
     }
   };
@@ -203,202 +141,196 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
     setError(null);
   };
 
-  // Calculate responsive dimensions - smaller for Android to fit Amber button
-  const logoSize = IS_SMALL_DEVICE ? 550 : (Platform.OS === 'android' ? 650 : 750);
-  const logoHeight = IS_SMALL_DEVICE ? 180 : (Platform.OS === 'android' ? 215 : 250);
-
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={styles.container}>
+      <LinearGradient
+        colors={['#1E1042', '#0D0919', '#07060B', '#050408']}
+        locations={[0, 0.34, 0.68, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
-        keyboardVerticalOffset={insets.top}
       >
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: insets.bottom + 20 },
+            {
+              paddingTop: insets.top + (IS_SMALL_DEVICE ? 24 : 44),
+              paddingBottom: Math.max(insets.bottom, 20) + 16,
+            },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.content}>
-            {/* Header */}
-            <View
-              style={[styles.header, IS_SMALL_DEVICE && styles.headerSmall]}
-            >
-              <Image
-                source={require('../../assets/images/splash-icon.png')}
-                style={[styles.logo, { width: logoSize, height: logoHeight }]}
-                resizeMode="contain"
-              />
-            </View>
+          {/* Hero Emblem */}
+          <View style={styles.heroSection}>
+            <KratosBrandMark
+              size={IS_SMALL_DEVICE ? 136 : 168}
+              showWordmark
+              subtitle="SOVEREIGN MULTI-SPORT TRACKER"
+            />
 
-            {/* Login Section */}
-            <View style={styles.loginSection}>
-              {!showInput ? (
-                // Login Options
-                <View style={styles.buttonContainer}>
-                  {/* Start button - hero action, generates anonymous npub */}
-                  <TouchableOpacity
-                    style={styles.signupButton}
-                    onPress={handleSignUp}
-                    activeOpacity={0.8}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={theme.colors.background}
-                      />
-                    ) : (
-                      <Text style={styles.signupButtonText}>Start</Text>
-                    )}
-                  </TouchableOpacity>
-
-                  {/* Advanced toggle */}
-                  <TouchableOpacity
-                    onPress={() => setShowAdvanced(!showAdvanced)}
-                    activeOpacity={0.7}
-                    style={styles.advancedToggle}
-                  >
-                    <Text style={styles.advancedToggleText}>
-                      Advanced {showAdvanced ? '▲' : '▼'}
-                    </Text>
-                  </TouchableOpacity>
-
-                  {/* Advanced options - hidden by default */}
-                  {showAdvanced && (
-                    <>
-                      <TouchableOpacity
-                        style={styles.loginButton}
-                        onPress={handleShowInput}
-                        activeOpacity={0.8}
-                        disabled={isLoading}
-                      >
-                        <Text style={styles.loginButtonText}>Sign in</Text>
-                      </TouchableOpacity>
-
-                      {Platform.OS === 'android' && (
-                        <TouchableOpacity
-                          style={[styles.amberButton, { width: '80%', maxWidth: 320 }]}
-                          onPress={handleAmberLogin}
-                          disabled={isLoading}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.amberButtonText}>Sign in with Amber</Text>
-                        </TouchableOpacity>
-                      )}
-                    </>
-                  )}
-
-                  {error && (
-                    <View style={styles.errorContainer}>
-                      <Text style={styles.errorText}>{error}</Text>
-                    </View>
-                  )}
-                </View>
-              ) : (
-                // Input Form
-                <View style={styles.inputContainer}>
-                  <View style={styles.inputHeader}>
-                    <TouchableOpacity
-                      style={styles.backButton}
-                      onPress={handleBack}
-                    >
-                      <Text style={styles.backButtonText}>← Back</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.inputTitle}>Sign in with your nsec</Text>
-                  </View>
-
-                  <View style={styles.inputField}>
-                    <Text style={styles.inputLabel}>nsec</Text>
-                    <TextInput
-                      style={[styles.textInput, error && styles.textInputError]}
-                      value={nsecInput}
-                      onChangeText={handleNsecChange}
-                      placeholder="nsec1..."
-                      placeholderTextColor={theme.colors.textOrange}
-                      secureTextEntry={true}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      multiline={false}
-                      editable={!isLoading}
-                    />
-                    <Text style={styles.inputHelper}>
-                      Your nsec stays on this phone and is never sent anywhere
-                    </Text>
-                  </View>
-
-                  {error && (
-                    <View style={styles.errorContainer}>
-                      <Text style={styles.errorText}>{error}</Text>
-                    </View>
-                  )}
-
-                  <TouchableOpacity
-                    style={[
-                      styles.submitButton,
-                      (!nsecInput || isLoading) && styles.submitButtonDisabled,
-                    ]}
-                    onPress={handleLogin}
-                    disabled={!nsecInput || isLoading}
-                    activeOpacity={0.8}
-                  >
-                    {isLoading ? (
-                      <View style={styles.loadingContainer}>
-                        <ActivityIndicator
-                          size="small"
-                          color={theme.colors.background}
-                        />
-                        <Text style={styles.submitButtonText}>
-                          Authenticating...
-                        </Text>
-                      </View>
-                    ) : (
-                      <Text style={styles.submitButtonText}>Sign in</Text>
-                    )}
-                  </TouchableOpacity>
-
-                  {/* Amber Login Option - Only on Android */}
-                  {Platform.OS === 'android' && (
-                    <View style={styles.amberSection}>
-                      <View style={styles.divider}>
-                        <View style={styles.dividerLine} />
-                        <Text style={styles.dividerText}>OR</Text>
-                        <View style={styles.dividerLine} />
-                      </View>
-
-                      <TouchableOpacity
-                        style={[
-                          styles.amberButton,
-                          isLoading && styles.amberButtonDisabled,
-                        ]}
-                        onPress={handleAmberLogin}
-                        disabled={isLoading}
-                        activeOpacity={0.8}
-                      >
-                        {isLoading ? (
-                          <View style={styles.amberLoadingContainer}>
-                            <ActivityIndicator size="small" color={theme.colors.text} />
-                            {amberStage && (
-                              <Text style={styles.amberStageText}>
-                                {amberStage}
-                              </Text>
-                            )}
-                          </View>
-                        ) : (
-                          <Text style={styles.amberButtonText}>
-                            Login with Amber
-                          </Text>
-                        )}
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                </View>
-              )}
+            <View style={styles.pillRow}>
+              <View style={styles.featurePill}>
+                <Ionicons name="shield-checkmark-outline" size={13} color={theme.colors.violetBright} />
+                <Text style={styles.featurePillText}>Zero GMS</Text>
+              </View>
+              <View style={styles.featurePill}>
+                <Ionicons name="compass-outline" size={13} color={theme.colors.violetBright} />
+                <Text style={styles.featurePillText}>10 Sports</Text>
+              </View>
+              <View style={styles.featurePill}>
+                <Ionicons name="watch-outline" size={13} color={theme.colors.violetBright} />
+                <Text style={styles.featurePillText}>SpellboundOS</Text>
+              </View>
             </View>
           </View>
+
+          {/* Authentication Card */}
+          <View style={styles.authCard}>
+            {!showInput ? (
+              <View style={styles.actionStack}>
+                {/* Primary CTA — Forge instant local Nostr identity */}
+                <TouchableOpacity
+                  onPress={handleSignUp}
+                  activeOpacity={0.85}
+                  disabled={isLoading}
+                  style={styles.primaryBtnWrapper}
+                >
+                  <LinearGradient
+                    colors={['#A855F7', '#8B5CF6', '#6D28D9']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.primaryBtn}
+                  >
+                    {isLoading && !amberStage ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <Ionicons name="flash" size={20} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>Start Training</Text>
+                      </>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+                <Text style={styles.ctaCaption}>
+                  Generates a local Nostr key on-device. No account, no cloud.
+                </Text>
+
+                <View style={styles.divider}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>EXISTING NOSTR KEY</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
+                {/* Amber NIP-55 Signer */}
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={handleAmberLogin}
+                  disabled={isLoading}
+                  activeOpacity={0.8}
+                >
+                  {isLoading && amberStage ? (
+                    <View style={styles.inlineLoading}>
+                      <ActivityIndicator size="small" color={theme.colors.violetBright} />
+                      <Text style={styles.secondaryBtnText}>{amberStage}</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Ionicons name="key-outline" size={18} color={theme.colors.gold} />
+                      <Text style={styles.secondaryBtnText}>Sign in with Amber (NIP-55)</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+
+                {/* Direct nsec sign in */}
+                <TouchableOpacity
+                  style={styles.ghostBtn}
+                  onPress={handleShowInput}
+                  disabled={isLoading}
+                  activeOpacity={0.75}
+                >
+                  <Ionicons name="lock-closed-outline" size={16} color={theme.colors.textSecondary} />
+                  <Text style={styles.ghostBtnText}>Import nsec key</Text>
+                </TouchableOpacity>
+
+                {error && (
+                  <View style={styles.errorBox}>
+                    <Ionicons name="alert-circle-outline" size={16} color={theme.colors.error} />
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                )}
+              </View>
+            ) : (
+              <View style={styles.inputStack}>
+                <View style={styles.inputHeader}>
+                  <TouchableOpacity style={styles.backPill} onPress={handleBack}>
+                    <Ionicons name="arrow-back" size={18} color={theme.colors.text} />
+                    <Text style={styles.backText}>Back</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.inputTitle}>Import Nostr Key</Text>
+                <Text style={styles.inputSubtitle}>
+                  Stored encrypted in Android Keystore. Never leaves your phone.
+                </Text>
+
+                <TextInput
+                  style={[styles.textInput, error && styles.textInputError]}
+                  value={nsecInput}
+                  onChangeText={handleNsecChange}
+                  placeholder="nsec1..."
+                  placeholderTextColor={theme.colors.textDark}
+                  secureTextEntry={true}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  multiline={false}
+                  editable={!isLoading}
+                />
+
+                {error && (
+                  <View style={styles.errorBox}>
+                    <Ionicons name="alert-circle-outline" size={16} color={theme.colors.error} />
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  onPress={handleLogin}
+                  disabled={!nsecInput || isLoading}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.primaryBtnWrapper,
+                    (!nsecInput || isLoading) && styles.btnDisabled,
+                  ]}
+                >
+                  <LinearGradient
+                    colors={['#A855F7', '#8B5CF6', '#6D28D9']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.primaryBtn}
+                  >
+                    {isLoading ? (
+                      <View style={styles.inlineLoading}>
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>Authenticating...</Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Unlock Identity</Text>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+
+          <Text style={styles.footerNote}>
+            Pure AOSP GPS • NIP-101e Open Protocol • MIT Open Source
+          </Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -415,163 +347,85 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: 24,
+    paddingHorizontal: 22,
     justifyContent: 'space-between',
-    minHeight: SCREEN_HEIGHT - 100,
   },
-
-  // Header
-  header: {
+  heroSection: {
     alignItems: 'center',
-    paddingTop: 40,
-    paddingBottom: 20,
-    overflow: 'hidden',
+    marginBottom: 24,
   },
-  headerSmall: {
-    paddingTop: 30,
-    paddingBottom: 0,
-  },
-  logo: {
-    marginBottom: 0,
-    alignSelf: 'center',
-  },
-
-  // Login Section
-  loginSection: {
-    flex: 1,
-    justifyContent: 'flex-start',
-    paddingVertical: 5,
-    marginTop: 10,
-  },
-  buttonContainer: {
-    alignItems: 'center',
-    gap: 16,
-  },
-  advancedToggle: {
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  advancedToggleText: {
-    fontSize: 14,
-    color: theme.colors.textMuted,
-    fontWeight: '500',
-  },
-  loginButton: {
-    backgroundColor: theme.colors.orangeBright,
-    height: 56,
-    borderRadius: 12,
-    width: '80%',
-    maxWidth: 320,
-    alignItems: 'center',
+  pillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
-    alignSelf: 'center',
+    gap: 8,
+    marginTop: 18,
   },
-  loginButtonText: {
-    fontSize: 19,
-    fontWeight: '600',
-    color: theme.colors.background,
-  },
-
-  // Input Form
-  inputContainer: {
-    width: '100%',
-  },
-  inputHeader: {
-    marginBottom: 12,
-  },
-  backButton: {
-    alignSelf: 'flex-start',
-    padding: 6,
-    marginBottom: 10,
-  },
-  backButtonText: {
-    fontSize: 16,
-    color: theme.colors.textOrange,
-  },
-  inputTitle: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: theme.colors.textOrange,
-    textAlign: 'center',
-  },
-
-  // Input Field
-  inputField: {
-    marginBottom: 16,
-  },
-  inputLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: theme.colors.textOrange,
-    marginBottom: 8,
-  },
-  textInput: {
-    backgroundColor: theme.colors.cardBackground,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: 8,
-    padding: 16,
-    fontSize: 16,
-    color: theme.colors.textOrange,
-    minHeight: 50,
-  },
-  textInputError: {
-    borderColor: theme.colors.error,
-  },
-  inputHelper: {
-    fontSize: 12,
-    color: theme.colors.textOrange,
-    marginTop: 8,
-    textAlign: 'center',
-  },
-
-  // Error
-  errorContainer: {
-    marginBottom: 16,
-  },
-  errorText: {
-    fontSize: 14,
-    color: theme.colors.error,
-    textAlign: 'center',
-    padding: 12,
-    backgroundColor: 'rgba(255, 107, 0, 0.1)',
-    borderRadius: 8,
-  },
-
-  // Submit Button
-  submitButton: {
-    backgroundColor: theme.colors.orangeBright,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  submitButtonDisabled: {
-    backgroundColor: theme.colors.buttonBorder,
-  },
-  submitButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: theme.colors.background,
-  },
-  loadingContainer: {
+  featurePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139, 92, 246, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.28)',
   },
-
-  // Amber styles
-  amberSection: {
-    marginTop: 12,
+  featurePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.colors.textSecondary,
+    letterSpacing: 0.4,
+  },
+  authCard: {
+    backgroundColor: theme.colors.cardBackground,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.45,
+    shadowRadius: 24,
+    elevation: 8,
+  },
+  actionStack: {
+    gap: 12,
+  },
+  primaryBtnWrapper: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+  primaryBtn: {
+    height: 56,
+    borderRadius: 16,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  primaryBtnText: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
+  },
+  ctaCaption: {
+    fontSize: 12,
+    color: theme.colors.textMuted,
+    textAlign: 'center',
+    marginTop: -2,
   },
   divider: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
-    width: '100%',
+    marginVertical: 6,
   },
   dividerLine: {
     flex: 1,
@@ -579,49 +433,119 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.border,
   },
   dividerText: {
-    marginHorizontal: 12,
+    marginHorizontal: 10,
+    fontSize: 10,
+    fontWeight: '700',
     color: theme.colors.textMuted,
-    fontSize: 14,
+    letterSpacing: 1.4,
   },
-  amberButton: {
-    backgroundColor: theme.colors.text, // Amber color
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    alignItems: 'center',
-    width: '100%',
-  },
-  amberButtonDisabled: {
-    opacity: 0.6,
-  },
-  amberButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: theme.colors.background,
-  },
-  amberLoadingContainer: {
-    alignItems: 'center',
-  },
-  amberStageText: {
-    fontSize: 14,
-    color: theme.colors.text,
-    marginTop: 8,
-  },
-
-  // Signup button styles
-  signupButton: {
-    backgroundColor: theme.colors.orangeBright,
-    height: 56,
-    borderRadius: 12,
-    width: '80%',
-    maxWidth: 320,
+  secondaryBtn: {
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.borderStrong,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    alignSelf: 'center',
+    gap: 9,
   },
-  signupButtonText: {
-    fontSize: 19,
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: theme.colors.text,
+  },
+  ghostBtn: {
+    height: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  ghostBtnText: {
+    fontSize: 14,
     fontWeight: '600',
-    color: theme.colors.background,
+    color: theme.colors.textSecondary,
+  },
+  inputStack: {
+    gap: 12,
+  },
+  inputHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  backPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  backText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.text,
+  },
+  inputTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    marginTop: 4,
+  },
+  inputSubtitle: {
+    fontSize: 13,
+    color: theme.colors.textMuted,
+    lineHeight: 18,
+  },
+  textInput: {
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.borderStrong,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 15,
+    color: theme.colors.text,
+    marginTop: 4,
+  },
+  textInputError: {
+    borderColor: theme.colors.error,
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  inlineLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#FCA5A5',
+    lineHeight: 18,
+  },
+  footerNote: {
+    marginTop: 22,
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.textDark,
+    textAlign: 'center',
+    letterSpacing: 0.6,
   },
 });

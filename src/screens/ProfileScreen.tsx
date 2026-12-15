@@ -81,10 +81,12 @@ const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({ user, onRefresh 
           <TouchableOpacity
             style={styles.permissionCircle}
             onPress={() => setShowPermissionModal(true)}
-            activeOpacity={0.7}
+            activeOpacity={0.8}
           >
-            <Text style={styles.permissionCircleText}>ENABLE{'\n'}LOCATION</Text>
-            <Text style={styles.permissionCircleHint}>tap to start</Text>
+            <View style={styles.permissionInnerRing}>
+              <Text style={styles.permissionCircleText}>ENABLE{'\n'}AOSP GPS</Text>
+              <Text style={styles.permissionCircleHint}>TAP TO UNLOCK TRACKER</Text>
+            </View>
           </TouchableOpacity>
         </View>
       );
@@ -176,27 +178,44 @@ const styles = StyleSheet.create({
     minHeight: 260,
   },
   permissionCircle: {
-    width: 220,
-    height: 220,
-    borderRadius: 110,
+    width: 244,
+    height: 244,
+    borderRadius: 122,
     borderWidth: 2,
-    borderColor: theme.colors.accent,
-    backgroundColor: 'rgba(255, 123, 28, 0.08)',
+    borderColor: 'rgba(168, 85, 247, 0.55)',
+    backgroundColor: 'rgba(139, 92, 246, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  permissionInnerRing: {
+    width: 214,
+    height: 214,
+    borderRadius: 107,
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.35)',
+    backgroundColor: 'rgba(14, 11, 24, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
   },
   permissionCircleText: {
-    fontSize: 20,
-    fontWeight: theme.typography.weights.bold as any,
-    color: theme.colors.text,
-    letterSpacing: 0.5,
+    fontSize: 21,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    letterSpacing: 1.6,
     textAlign: 'center',
   },
   permissionCircleHint: {
-    fontSize: 14,
-    color: theme.colors.accent,
-    marginTop: 4,
-    fontWeight: theme.typography.weights.semiBold as any,
+    fontSize: 11,
+    color: theme.colors.violetBright,
+    marginTop: 8,
+    fontWeight: '700',
+    letterSpacing: 1.4,
   },
 });
 

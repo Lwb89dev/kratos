@@ -1,6 +1,6 @@
 /**
- * ProfileHero Component - Banner + Avatar + Name + Bio
- * The signed-in user's profile card at the top of Home.
+ * ProfileHero - Compact, sculpted Kratos athlete banner card.
+ * Keeps vertical footprint tight so the central Hero Start Button commands Home.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -25,9 +25,7 @@ interface ProfileHeroProps {
   onEditPress?: () => void;
 }
 
-const BANNER_HEIGHT = 100;
-const AVATAR_SIZE = 72;
-const AVATAR_OVERLAP = AVATAR_SIZE / 2;
+const AVATAR_SIZE = 54;
 
 export const ProfileHero: React.FC<ProfileHeroProps> = ({
   user,
@@ -42,27 +40,20 @@ export const ProfileHero: React.FC<ProfileHeroProps> = ({
     setBannerErrored(false);
   }, [user?.banner]);
 
-  // --- Loading skeleton ---
   if (isLoadingProfile) {
     return (
       <View style={styles.container}>
-        <View style={styles.bannerPlaceholder} />
-        <View style={styles.avatarRow}>
-          <Skeleton
-            width={AVATAR_SIZE}
-            height={AVATAR_SIZE}
-            borderRadius={AVATAR_SIZE / 2}
-          />
-        </View>
-        <View style={styles.textArea}>
-          <Skeleton width="45%" height={18} borderRadius={4} style={{ marginBottom: 8 }} />
-          <Skeleton width="70%" height={14} borderRadius={4} />
+        <View style={styles.row}>
+          <Skeleton width={AVATAR_SIZE} height={AVATAR_SIZE} borderRadius={AVATAR_SIZE / 2} />
+          <View style={styles.textArea}>
+            <Skeleton width="50%" height={16} borderRadius={4} style={{ marginBottom: 6 }} />
+            <Skeleton width="75%" height={12} borderRadius={4} />
+          </View>
         </View>
       </View>
     );
   }
 
-  // --- Resolve display values ---
   const rawDisplayName = user.displayName || user.name || '';
   const displayName =
     rawDisplayName === '' || rawDisplayName === 'Anonymous Athlete'
@@ -72,7 +63,7 @@ export const ProfileHero: React.FC<ProfileHeroProps> = ({
   const rawBio = user.bio || '';
   const bio =
     rawBio === '' || rawBio === 'Welcome to RUNSTR! Tap to edit your profile.'
-      ? t('defaultBio')
+      ? 'Sovereign athlete on Nostr'
       : rawBio;
 
   const avatarUrl = user.picture || user.avatar || undefined;
@@ -80,62 +71,64 @@ export const ProfileHero: React.FC<ProfileHeroProps> = ({
 
   return (
     <View style={styles.container}>
-      {/* Banner */}
-      <View style={styles.bannerWrapper}>
-        {bannerUri && !bannerErrored ? (
-          <>
-            <Image
-              source={{ uri: bannerUri }}
-              style={styles.bannerImage}
-              resizeMode="cover"
-              onError={() => setBannerErrored(true)}
-            />
-            <View style={styles.bannerOverlay} />
-          </>
-        ) : (
+      {bannerUri && !bannerErrored ? (
+        <>
+          <Image
+            source={{ uri: bannerUri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+            onError={() => setBannerErrored(true)}
+          />
           <LinearGradient
-            colors={['rgba(255, 123, 28, 0.35)', 'rgba(255, 123, 28, 0.08)', '#1a1a1a']}
-            locations={[0, 0.55, 1]}
+            colors={['rgba(11, 10, 18, 0.72)', 'rgba(17, 16, 26, 0.92)']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={styles.bannerPlaceholder}
+            style={StyleSheet.absoluteFill}
           />
-        )}
-      </View>
+        </>
+      ) : (
+        <LinearGradient
+          colors={['rgba(139, 92, 246, 0.22)', 'rgba(17, 16, 26, 0.96)', '#11101A']}
+          locations={[0, 0.55, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
 
-      {/* Avatar row — overlaps the banner */}
-      <View style={styles.avatarRow}>
-        <View style={styles.avatarContainer}>
+      <View style={styles.row}>
+        <View style={styles.avatarRing}>
           <Avatar
             name={displayName}
             imageUrl={avatarUrl}
             size={AVATAR_SIZE}
             style={styles.avatar}
           />
-          {onEditPress && (
-            <TouchableOpacity
-              style={styles.editBadge}
-              onPress={onEditPress}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Ionicons
-                name="create-outline"
-                size={14}
-                color={theme.colors.text}
-              />
-            </TouchableOpacity>
-          )}
         </View>
-      </View>
 
-      {/* Name / Bio */}
-      <View style={styles.textArea}>
-        <Text style={styles.name}>{displayName}</Text>
-        {bio ? (
-          <Text style={styles.bio} numberOfLines={2}>
-            {bio}
-          </Text>
-        ) : null}
+        <View style={styles.textArea}>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {displayName}
+            </Text>
+          </View>
+          {bio ? (
+            <Text style={styles.bio} numberOfLines={1}>
+              {bio}
+            </Text>
+          ) : null}
+        </View>
+
+        {onEditPress && (
+          <TouchableOpacity
+            style={styles.editButton}
+            onPress={onEditPress}
+            activeOpacity={0.75}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="create-outline" size={16} color={theme.colors.violetBright} />
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
@@ -145,74 +138,55 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: theme.colors.cardBackground,
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: 12,
+    borderColor: 'rgba(139, 92, 246, 0.25)',
+    borderRadius: 18,
     overflow: 'hidden',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-
-  // --- Banner ---
-  bannerWrapper: {
-    height: BANNER_HEIGHT,
-    position: 'relative',
-  },
-  bannerImage: {
-    width: '100%',
-    height: '100%',
-  },
-  bannerPlaceholder: {
-    width: '100%',
-    height: BANNER_HEIGHT,
-    backgroundColor: theme.colors.border,
-  },
-  bannerOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-  },
-
-
-  // --- Avatar ---
-  avatarRow: {
-    marginTop: -AVATAR_OVERLAP,
-    paddingHorizontal: 16,
-  },
-  avatarContainer: {
+  row: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
+  },
+  avatarRing: {
+    padding: 2,
+    borderRadius: (AVATAR_SIZE + 8) / 2,
+    borderWidth: 1.5,
+    borderColor: theme.colors.violetCore,
+    backgroundColor: 'rgba(139, 92, 246, 0.14)',
   },
   avatar: {
-    borderWidth: 3,
-    borderColor: theme.colors.cardBackground,
     flexShrink: 0,
   },
-  editBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: theme.colors.cardBackground,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: -10,
-    marginBottom: 2,
-  },
-
-  // --- Text ---
   textArea: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 14,
+    flex: 1,
+    justifyContent: 'center',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   name: {
-    fontSize: 18,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-    marginBottom: 4,
+    fontSize: 17,
+    fontWeight: '700',
+    color: theme.colors.textBright,
+    letterSpacing: 0.2,
   },
   bio: {
-    fontSize: 13,
-    color: theme.colors.textMuted,
-    lineHeight: 18,
-    marginBottom: 4,
+    fontSize: 12,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  editButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

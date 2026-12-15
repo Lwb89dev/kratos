@@ -13,7 +13,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Application from 'expo-application';
+import Constants from 'expo-constants';
 import pako from 'pako';
 import { GlobalNDKService } from '../nostr/GlobalNDKService';
 import { NDKEvent } from '@nostr-dev-kit/ndk';
@@ -286,7 +286,7 @@ export class BackupService {
     return {
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
-      appVersion: Application.nativeApplicationVersion || '1.7.5',
+      appVersion: Constants.expoConfig?.version || '2.0.0',
       workouts,
       habits: habits.length > 0 ? habits : undefined,
       journal: journalEntries.length > 0 ? journalEntries : undefined,
@@ -375,7 +375,7 @@ export class BackupService {
     // Tags (metadata visible to relays, content is encrypted)
     event.tags = [
       ['d', dTag], // Replaceable identifier
-      ['client', 'RUNSTR', Application.nativeApplicationVersion || '1.7.5'],
+      ['client', 'Kratos', Constants.expoConfig?.version || '2.0.0'],
       ['encrypted', 'nip44'],
       ['compression', 'gzip'], // Content is gzip compressed before encryption
       ['backup_version', String(BACKUP_VERSION)],

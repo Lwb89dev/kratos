@@ -1,18 +1,36 @@
 /**
- * RunningTrackerScreen - Real-time running tracker
- * Displays distance, time, pace, and elevation with GPS tracking
+ * RunningTrackerScreen - Kratos Multi-Sport AOSP GPS Tracker
+ * - 10 movement disciplines with race presets
+ * - Prominent Forged Reactor Hero Start Button
+ * - High-contrast outdoor HUD with live elevation D+/D- & speed/pace
+ * - Two-way SpellboundOS watch control listener (Pause/Resume/Lap/Stop/Note)
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, Platform, ScrollView, InteractionManager, StatusBar } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Platform,
+  ScrollView,
+  TouchableOpacity,
+  InteractionManager,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { useTranslation } from 'react-i18next';
+import Toast from 'react-native-toast-message';
+import { theme } from '../../styles/theme';
+import {
+  MOVEMENT_ACTIVITY_LIST,
+  getActivityConfig,
+  normalizeMovementActivityType,
+  type MovementActivityType,
+} from '../../config/activities';
 import { CustomAlert } from '../../components/ui/CustomAlert';
 import { simpleRunTracker } from '../../services/activity/SimpleRunTracker';
 import { useStartCountdown } from '../../hooks/useStartCountdown';
-import type {
-  RunSession,
-} from '../../services/activity/SimpleRunTracker';
+import type { RunSession } from '../../services/activity/SimpleRunTracker';
 import type { Split } from '../../services/activity/SplitTrackingService';
 import { activityMetricsService } from '../../services/activity/ActivityMetricsService';
 import { BatteryWarning } from '../../components/activity/BatteryWarning';
@@ -22,7 +40,6 @@ import { HoldToStartButton } from '../../components/activity/HoldToStartButton';
 import { TrackerControls } from '../../components/activity/TrackerControls';
 import { useLiveRunMetrics, formatElapsedTime } from './useLiveRunMetrics';
 import { useActiveRunGuard } from './useActiveRunGuard';
-// New redesigned components
 import { HeroMetric } from '../../components/activity/HeroMetric';
 import {
   SecondaryMetricRow,
@@ -30,11 +47,10 @@ import {
 } from '../../components/activity/SecondaryMetricRow';
 import { SplitsBar } from '../../components/activity/SplitsBar';
 import { CountdownOverlay } from '../../components/activity/CountdownOverlay';
-// Debug overlays for GPS and step diagnosis
+import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
 
-
-// Constants
-const MIN_WORKOUT_DISTANCE_METERS = 10; // Minimum distance to show workout summary
+const MIN_WORKOUT_DISTANCE_METERS = 10;
+const SELECTED_ACTIVITY_KEY = '@kratos:selected_activity';
 
 interface RunningTrackerScreenProps {
   onWorkoutStateChange?: (isActive: boolean) => void;
@@ -44,22 +60,27 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   onWorkoutStateChange,
 }) => {
   const navigation = useNavigation<any>();
-  const { t } = useTranslation('profile');
+  const [selectedActivity, setSelectedActivity] = useState<MovementActivityType>('running');
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [isTracking, setIsTracking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [watchNote, setWatchNote] = useState<string | null>(null);
   const [summaryModalVisible, setSummaryModalVisible] = useState(false);
   const { countdown, start: startCountdown } = useStartCountdown(() =>
     proceedWithTracking()
   );
   const [workoutData, setWorkoutData] = useState<{
-    type: 'running';
+    type: MovementActivityType;
     distance: number;
     duration: number;
     calories: number;
     elevation?: number;
+    elevationLoss?: number;
     pace?: number;
+    speed?: number;
+    maxSpeed?: number;
     splits?: Split[];
-    localWorkoutId?: string; // Absent when the local save failed
+    localWorkoutId?: string;
   } | null>(null);
   const [alertVisible, setAlertVisible] = useState(false);
   const [alertConfig, setAlertConfig] = useState<{
@@ -76,9 +97,9 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     buttons: [],
   });
 
-  const isTrackingRef = useRef<boolean>(false); // Track isTracking without re-subscribing
-  const isPausedRef = useRef<boolean>(false); // CRITICAL FIX: Track isPaused for beforeRemove listener
-  // Live metrics interval + foreground sync + zombie-interval liveness check
+  const isTrackingRef = useRef<boolean>(false);
+  const isPausedRef = useRef<boolean>(false);
+
   const {
     metrics,
     elapsedTime,
@@ -86,84 +107,112 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     startMetricsInterval,
     stopMetricsInterval,
     resetMetrics,
-  } = useLiveRunMetrics(isTracking, isTrackingRef);
+  } = useLiveRunMetrics(isTracking, isTrackingRef, selectedActivity);
 
-  // CRITICAL FIX: Keep refs in sync with state for beforeRemove listener
-  // This prevents stale closure issues after 30+ minutes of state changes
+  useEffect(() => {
+    AsyncStorage.getItem(SELECTED_ACTIVITY_KEY)
+      .then((saved) => {
+        const normalized = normalizeMovementActivityType(saved);
+        if (normalized) setSelectedActivity(normalized);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSelectActivity = (activity: MovementActivityType) => {
+    setSelectedActivity(activity);
+    setSelectedPresetId(null);
+    AsyncStorage.setItem(SELECTED_ACTIVITY_KEY, activity).catch(() => {});
+  };
+
   useEffect(() => {
     isTrackingRef.current = isTracking;
     isPausedRef.current = isPaused;
   }, [isTracking, isPaused]);
 
-  // Notify parent when workout state changes (for swipe navigation lock)
   useEffect(() => {
     onWorkoutStateChange?.(isTracking && !isPaused);
   }, [isTracking, isPaused, onWorkoutStateChange]);
 
-  // Confirm before navigating away from an active (unpaused) run
   useActiveRunGuard(navigation, isTrackingRef, isPausedRef, () => setIsTracking(false));
 
-  // Check for active session on mount (fixes session loss on app switch)
-  // Also handles auto-recovery of interrupted workouts
+  // Subscribe to two-way SpellboundOS watch actions (Pause / Resume / Lap / Stop / Note)
   useEffect(() => {
-    // ✅ PERFORMANCE FIX: Defer session restoration until after navigation completes
-    // This eliminates 7-second blocking from AsyncStorage reads and GPS point processing
+    const unsubscribe = spellboundNotificationService.subscribeWatchActions((ev) => {
+      if (ev.action === 'pause' && isTrackingRef.current && !isPausedRef.current) {
+        pauseTracking();
+        Toast.show({
+          type: 'info',
+          text1: 'Paused from SpellboundOS',
+          position: 'top',
+          visibilityTime: 2200,
+        });
+      } else if (ev.action === 'resume' && isTrackingRef.current && isPausedRef.current) {
+        resumeTracking();
+        Toast.show({
+          type: 'success',
+          text1: 'Resumed from SpellboundOS',
+          position: 'top',
+          visibilityTime: 2200,
+        });
+      } else if (ev.action === 'lap' && isTrackingRef.current) {
+        handleManualLap(true);
+      } else if (ev.action === 'stop' && isTrackingRef.current) {
+        stopTracking();
+        Toast.show({
+          type: 'info',
+          text1: 'Finished from SpellboundOS',
+          position: 'top',
+          visibilityTime: 2500,
+        });
+      } else if (ev.action === 'note' && ev.replyText) {
+        setWatchNote(ev.replyText);
+        Toast.show({
+          type: 'success',
+          text1: 'Watch Note Attached',
+          text2: ev.replyText,
+          position: 'top',
+          visibilityTime: 3000,
+        });
+      }
+    });
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     InteractionManager.runAfterInteractions(() => {
       const restoreActiveSession = async () => {
-        console.log('[RunningTrackerScreen] Checking for active session (deferred for performance)...');
-
-        // First try to restore an active session (user switched apps and came back)
         const restored = await simpleRunTracker.restoreSession();
 
         if (restored) {
-          // Session was restored - update UI state
+          const activeSession = simpleRunTracker.getCurrentSession();
+          if (activeSession?.activityType) {
+            setSelectedActivity(activeSession.activityType);
+          }
           setIsTracking(true);
           setIsPaused(simpleRunTracker.isCurrentlyPaused());
-
-          // Start metrics update interval
-          updateMetrics(); // Call immediately
+          updateMetrics();
           startMetricsInterval();
-
-          console.log('[RunningTrackerScreen] Active session restored');
           return;
         }
 
-        // If no active session, try auto-recovery (app was killed/crashed)
-        // Only for running activity type
         const autoRecoveryResult = await simpleRunTracker.checkAndAutoRecover();
 
         if (autoRecoveryResult.recovered && autoRecoveryResult.checkpoint) {
           const { checkpoint } = autoRecoveryResult;
-
-          // Only auto-recover running workouts on this screen
-          if (checkpoint.activityType !== 'running') {
-            console.log(
-              `[RunningTrackerScreen] Auto-recovery checkpoint is for ${checkpoint.activityType}, skipping`
-            );
-            return;
-          }
-
-          // Update UI state to reflect recovered workout
+          const recoveredActivity = getActivityConfig(checkpoint.activityType);
+          setSelectedActivity(recoveredActivity.id);
           setIsTracking(true);
           setIsPaused(false);
-
-          // Start metrics update interval
-          updateMetrics(); // Call immediately
+          updateMetrics();
           startMetricsInterval();
 
-          // Show toast notification
           setAlertConfig({
-            title: 'Run resumed',
-            message: `Recovered ${(checkpoint.distance / 1000).toFixed(2)} km run that was interrupted.`,
+            title: `${recoveredActivity.label} Resumed`,
+            message: `Recovered ${(checkpoint.distance / 1000).toFixed(2)} km ${recoveredActivity.label.toLowerCase()} session that was interrupted.`,
             buttons: [{ text: 'OK', style: 'default' }],
           });
           setAlertVisible(true);
-
-          console.log(
-            `[RunningTrackerScreen] ✅ Auto-recovered workout: ${(
-              checkpoint.distance / 1000
-            ).toFixed(2)} km`
-          );
         }
       };
 
@@ -173,23 +222,18 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   }, []);
 
   const handleHoldComplete = async () => {
-    console.log('[RunningTrackerScreen] Hold complete, starting countdown...');
-    // Countdown timers are cleared on unmount by useStartCountdown, so an
-    // interrupted countdown can't start a phantom tracking session.
     startCountdown();
   };
 
   const proceedWithTracking = async () => {
     try {
-      // Start tracking with SimpleRunTracker
-      await simpleRunTracker.startTracking('running');
+      const activityConfig = getActivityConfig(selectedActivity);
+      const preset = activityConfig.presets?.find((p) => p.id === selectedPresetId);
+      setWatchNote(null);
+      await simpleRunTracker.startTracking(selectedActivity, preset?.meters);
       initializeTracking();
     } catch (error) {
-      // Get detailed error message from service
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-
-      // Show detailed error with helpful context
+      const errorMessage = error instanceof Error ? error.message : String(error);
       setAlertConfig({
         title: 'Cannot Start Tracking',
         message: errorMessage,
@@ -201,7 +245,6 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
                   text: 'Settings',
                   style: 'default' as const,
                   onPress: () => {
-                    // Open Android app settings
                     const { Linking } = require('react-native');
                     Linking.openSettings();
                   },
@@ -211,27 +254,22 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
         ],
       });
       setAlertVisible(true);
-      console.error('[RunningTrackerScreen] Failed to start tracking:', errorMessage);
     }
   };
 
   const initializeTracking = () => {
     setIsTracking(true);
     setIsPaused(false);
-
-    // Start metrics update timer - SimpleRunTracker handles all timing internally
-    // Call once immediately (fixes "duration doesn't move on start" bug)
     updateMetrics();
     startMetricsInterval();
   };
 
   const pauseTracking = async () => {
-    if (!isPaused) {
+    if (!isPausedRef.current) {
       try {
         await simpleRunTracker.pauseTracking();
         setIsPaused(true);
-      } catch (error) {
-        console.error('[RunningTrackerScreen] Failed to pause tracking:', error);
+      } catch {
         setAlertConfig({
           title: 'Pause Failed',
           message: 'Could not pause tracking. Please try again.',
@@ -243,12 +281,11 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   };
 
   const resumeTracking = async () => {
-    if (isPaused) {
+    if (isPausedRef.current) {
       try {
         await simpleRunTracker.resumeTracking();
         setIsPaused(false);
-      } catch (error) {
-        console.error('[RunningTrackerScreen] Failed to resume tracking:', error);
+      } catch {
         setAlertConfig({
           title: 'Resume Failed',
           message: 'Could not resume tracking. Please try again.',
@@ -256,6 +293,19 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
         });
         setAlertVisible(true);
       }
+    }
+  };
+
+  const handleManualLap = (fromWatch = false) => {
+    const lap = simpleRunTracker.recordManualLap();
+    if (lap) {
+      Toast.show({
+        type: 'success',
+        text1: fromWatch ? `Lap ${lap.lapNumber} (SpellboundOS)` : `Lap ${lap.lapNumber} Marked`,
+        text2: `${(lap.distanceMeters / 1000).toFixed(2)} km • ${formatElapsedTime(lap.durationSec)}`,
+        position: 'top',
+        visibilityTime: 2200,
+      });
     }
   };
 
@@ -272,27 +322,25 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
         session.distance !== undefined &&
         session.distance > MIN_WORKOUT_DISTANCE_METERS
       ) {
-        // Only show summary if moved at least 10 meters
         showWorkoutSummary(session as RunSession);
       } else {
         resetMetrics();
       }
-    } catch (error) {
-      console.error('[RunningTrackerScreen] Failed to stop tracking:', error);
+    } catch {
       setAlertConfig({
         title: 'Stop Failed',
-        message: 'Could not stop tracking safely. Your run is still active.',
+        message: 'Could not stop tracking safely. Your session is still active.',
         buttons: [{ text: 'OK', style: 'default' }],
       });
       setAlertVisible(true);
-      // Ensure UI remains in active state when stop fails
       setIsTracking(true);
     }
   };
 
   const showWorkoutSummary = async (session: RunSession) => {
+    const activityType = session.activityType || selectedActivity;
     const calories = activityMetricsService.estimateCalories(
-      'running',
+      activityType,
       session.distance,
       session.duration
     );
@@ -302,29 +350,29 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     );
 
     const summary = {
-      type: 'running' as const,
+      type: activityType,
       distance: session.distance,
       duration: session.duration,
       calories,
       elevation: session.elevationGain || 0,
+      elevationLoss: session.elevationLoss || 0,
       pace,
+      speed: session.avgSpeedKmh,
+      maxSpeed: session.maxSpeedKmh,
       splits: session.splits,
     };
 
-    // Save workout to local storage BEFORE showing the modal, so the run
-    // persists even if the user dismisses it
     try {
-      // Start position for the weather lookup (may be undefined in memory-only mode)
       const startPosition = session.gpsPoints?.[0];
       const result = await LocalWorkoutStorageService.saveGPSWorkout({
         ...summary,
+        notes: watchNote || undefined,
+        raceDistance: selectedPresetId || undefined,
         startLatitude: startPosition?.latitude,
         startLongitude: startPosition?.longitude,
       });
-      console.log(`[RunningTracker] GPS workout saved locally: ${result.workoutId}`);
       setWorkoutData({ ...summary, localWorkoutId: result.workoutId });
     } catch (error) {
-      // Still show the summary; without a localWorkoutId it reports the failed save
       console.error('❌ Failed to save workout locally:', error);
       setWorkoutData(summary);
     }
@@ -332,107 +380,275 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     resetMetrics();
   };
 
-  // Prepare splits for SplitsBar
+  const activeConfig = getActivityConfig(selectedActivity);
+
   const formattedSplits =
     simpleRunTracker.getCurrentSession()?.splits?.map((split: Split) => ({
-      km: split.number, // Split number (1, 2, 3, etc.)
+      km: split.distanceKm || split.number,
       time: activityMetricsService.formatDuration(Math.round(split.splitTime)),
     })) || [];
 
-  // Prepare secondary metrics
-  const secondaryMetrics: SecondaryMetric[] = [
-    {
-      value: metrics.pace ?? '--:--',
-      label: 'Pace',
-      icon: 'speedometer',
-    },
-    {
-      value: metrics.elevation ?? '0 m',
-      label: 'Elevation',
-      icon: 'trending-up',
-    },
-  ];
+  const secondaryMetrics: SecondaryMetric[] =
+    activeConfig.primaryMetric === 'speed'
+      ? [
+          {
+            value: metrics.speed ?? '0.0 km/h',
+            label: 'Speed',
+            icon: 'speedometer',
+          },
+          {
+            value: metrics.averageSpeed ?? '0.0 km/h',
+            label: 'Avg Speed',
+            icon: 'analytics-outline',
+          },
+          {
+            value: `+${metrics.elevation ?? '0 m'}`,
+            label: 'Elev D+',
+            icon: 'trending-up',
+          },
+          ...(metrics.elevationLoss && metrics.elevationLoss !== '0 m'
+            ? [
+                {
+                  value: `-${metrics.elevationLoss}`,
+                  label: 'Elev D-',
+                  icon: 'trending-down' as const,
+                },
+              ]
+            : [
+                {
+                  value: metrics.maxSpeed ?? '0.0 km/h',
+                  label: 'Max Speed',
+                  icon: 'flash-outline' as const,
+                },
+              ]),
+        ]
+      : [
+          {
+            value: metrics.pace ?? '--:--',
+            label: 'Pace',
+            icon: 'speedometer',
+          },
+          {
+            value: `+${metrics.elevation ?? '0 m'}`,
+            label: 'Elev D+',
+            icon: 'trending-up',
+          },
+          ...(activeConfig.emphasizeElevation || (metrics.elevationLoss && metrics.elevationLoss !== '0 m')
+            ? [
+                {
+                  value: `-${metrics.elevationLoss ?? '0 m'}`,
+                  label: 'Elev D-',
+                  icon: 'trending-down' as const,
+                },
+              ]
+            : []),
+        ];
 
-  // Parse distance value for HeroMetric (remove "km" suffix)
-  const distanceValue = metrics.distance.replace(' km', '');
+  const distanceParts = metrics.distance.split(' ');
+  const distanceValue = distanceParts[0] || '0.00';
+  const distanceUnit = distanceParts[1] || 'km';
 
   return (
     <View style={styles.container}>
       <View style={styles.contentContainer}>
-        {/* IDLE STATE - Minimalist centered start button */}
+        {/* IDLE STATE — Sport selector, optional targets, and centerpiece Hero Start Button */}
         {!isTracking && !countdown && (
-          <View style={styles.idleCenteredContainer}>
-            <HoldToStartButton
-              label={t('startRun')}
-              onHoldComplete={handleHoldComplete}
-              disabled={false}
-              holdDuration={2000}
-              size="large"
-            />
+          <View style={styles.idleLayout}>
+            <View style={styles.sportSelectorWrapper}>
+              <View style={styles.selectorHeaderRow}>
+                <Text style={styles.sportSectionTitle}>DISCIPLINE</Text>
+                <Text style={[styles.selectedSportName, { color: activeConfig.accentColor }]}>
+                  {activeConfig.label}
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.sportChipsContainer}
+              >
+                {MOVEMENT_ACTIVITY_LIST.map((sport) => {
+                  const isSelected = sport.id === selectedActivity;
+                  return (
+                    <TouchableOpacity
+                      key={sport.id}
+                      style={[
+                        styles.sportChip,
+                        isSelected && {
+                          borderColor: sport.accentColor,
+                          backgroundColor: `${sport.accentColor}24`,
+                        },
+                      ]}
+                      onPress={() => handleSelectActivity(sport.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons
+                        name={sport.icon as any}
+                        size={16}
+                        color={isSelected ? sport.accentColor : theme.colors.textMuted}
+                      />
+                      <Text
+                        style={[
+                          styles.sportChipText,
+                          isSelected && styles.sportChipTextActive,
+                        ]}
+                      >
+                        {sport.shortLabel}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {activeConfig.presets && activeConfig.presets.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.presetChipsContainer}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.presetChip,
+                      selectedPresetId === null && styles.presetChipActive,
+                    ]}
+                    onPress={() => setSelectedPresetId(null)}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        selectedPresetId === null && styles.presetChipTextActive,
+                      ]}
+                    >
+                      Open
+                    </Text>
+                  </TouchableOpacity>
+                  {activeConfig.presets.map((preset) => {
+                    const active = selectedPresetId === preset.id;
+                    return (
+                      <TouchableOpacity
+                        key={preset.id}
+                        style={[styles.presetChip, active && styles.presetChipActive]}
+                        onPress={() => setSelectedPresetId(active ? null : preset.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.presetChipText,
+                            active && styles.presetChipTextActive,
+                          ]}
+                        >
+                          {preset.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+
+            {/* Centerpiece Forged Hero Start Button */}
+            <View style={styles.idleCenteredContainer}>
+              <HoldToStartButton
+                label={`Start ${activeConfig.shortLabel}`}
+                onHoldComplete={handleHoldComplete}
+                disabled={false}
+                holdDuration={1500}
+                size="large"
+                accentColor={activeConfig.accentColor}
+                iconName={activeConfig.icon}
+              />
+
+              <View style={styles.statusStrip}>
+                <View style={styles.statusPill}>
+                  <View style={styles.gpsDot} />
+                  <Text style={styles.statusPillText}>AOSP GPS</Text>
+                </View>
+                <View style={styles.statusPill}>
+                  <Ionicons name="watch-outline" size={12} color={theme.colors.violetBright} />
+                  <Text style={styles.statusPillText}>SpellboundOS Link</Text>
+                </View>
+              </View>
+            </View>
           </View>
         )}
 
-      {/* ACTIVE TRACKING STATE */}
-      {isTracking && (
-        <ScrollView
-          style={styles.scrollableContent}
-          contentContainerStyle={styles.trackingScrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Battery Warning */}
-          <BatteryWarning />
+        {/* ACTIVE TRACKING HUD */}
+        {isTracking && (
+          <ScrollView
+            style={styles.scrollableContent}
+            contentContainerStyle={styles.trackingScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.activeSportHeader}>
+              <View style={[styles.livePill, isPaused && styles.pausedPill]}>
+                <View style={[styles.liveDot, isPaused && styles.pausedDot]} />
+                <Text style={styles.liveText}>{isPaused ? 'PAUSED' : 'LIVE'}</Text>
+              </View>
+              <View style={styles.activeSportBadge}>
+                <Ionicons
+                  name={activeConfig.icon as any}
+                  size={15}
+                  color={activeConfig.accentColor}
+                />
+                <Text style={[styles.activeSportText, { color: activeConfig.accentColor }]}>
+                  {activeConfig.label.toUpperCase()}
+                </Text>
+              </View>
+            </View>
 
-          {/* Hero Metrics - Distance + Duration (stacked, large) */}
-          <HeroMetric
-            primaryValue={distanceValue}
-            primaryUnit="km"
-            secondaryValue={formatElapsedTime(elapsedTime)}
+            {watchNote && (
+              <View style={styles.watchNoteChip}>
+                <Ionicons name="watch-outline" size={13} color={theme.colors.violetBright} />
+                <Text style={styles.watchNoteText} numberOfLines={1}>
+                  Watch note: {watchNote}
+                </Text>
+              </View>
+            )}
+
+            <BatteryWarning />
+
+            <HeroMetric
+              primaryValue={distanceValue}
+              primaryUnit={distanceUnit}
+              secondaryValue={formatElapsedTime(elapsedTime)}
+            />
+
+            <SecondaryMetricRow metrics={secondaryMetrics} />
+
+            <SplitsBar splits={formattedSplits} isVisible={formattedSplits.length > 0} />
+          </ScrollView>
+        )}
+
+        <CountdownOverlay countdown={countdown} />
+
+        {isTracking && (
+          <TrackerControls
+            isPaused={isPaused}
+            onPause={pauseTracking}
+            onResume={resumeTracking}
+            onStop={stopTracking}
+            onLap={() => handleManualLap(false)}
           />
+        )}
 
-          {/* Secondary Metrics - Pace + Elevation */}
-          <SecondaryMetricRow metrics={secondaryMetrics} />
+        {workoutData && (
+          <WorkoutSummaryModal
+            visible={summaryModalVisible}
+            onClose={() => {
+              setSummaryModalVisible(false);
+              setWorkoutData(null);
+            }}
+            workout={workoutData}
+          />
+        )}
 
-          {/* Splits Bar */}
-          <SplitsBar splits={formattedSplits} isVisible={formattedSplits.length > 0} />
-        </ScrollView>
-      )}
-
-      {/* Countdown Overlay */}
-      <CountdownOverlay countdown={countdown} />
-
-      {/* Fixed Control Buttons - Only show when tracking */}
-      {isTracking && (
-        <TrackerControls
-          isPaused={isPaused}
-          onPause={pauseTracking}
-          onResume={resumeTracking}
-          onStop={stopTracking}
+        <CustomAlert
+          visible={alertVisible}
+          title={alertConfig.title}
+          message={alertConfig.message}
+          buttons={alertConfig.buttons}
+          onClose={() => setAlertVisible(false)}
         />
-      )}
-
-      {/* Workout Summary Modal */}
-      {workoutData && (
-        <WorkoutSummaryModal
-          visible={summaryModalVisible}
-          onClose={() => {
-            setSummaryModalVisible(false);
-            setWorkoutData(null);
-          }}
-          workout={workoutData}
-        />
-      )}
-
-      {/* Custom Alert Modal */}
-      <CustomAlert
-        visible={alertVisible}
-        title={alertConfig.title}
-        message={alertConfig.message}
-        buttons={alertConfig.buttons}
-        onClose={() => setAlertVisible(false)}
-      />
-
       </View>
-
     </View>
   );
 };
@@ -440,23 +656,198 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: 'transparent', // parent gradient shows through (no lighter box)
+    backgroundColor: 'transparent',
   },
   contentContainer: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 8 : 16,
+    paddingTop: 4,
   },
   scrollableContent: {
     flex: 1,
+  },
+  idleLayout: {
+    flex: 1,
+    justifyContent: 'space-between',
+  },
+  sportSelectorWrapper: {
+    paddingTop: 4,
+  },
+  selectorHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  sportSectionTitle: {
+    color: theme.colors.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.6,
+  },
+  selectedSportName: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  sportChipsContainer: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  sportChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.card,
+  },
+  sportChipText: {
+    color: theme.colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sportChipTextActive: {
+    color: theme.colors.textBright,
+    fontWeight: '700',
+  },
+  presetChipsContainer: {
+    paddingTop: 10,
+    gap: 8,
+  },
+  presetChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  presetChipActive: {
+    borderColor: theme.colors.violetCore,
+    backgroundColor: theme.colors.violetMuted,
+  },
+  presetChipText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  presetChipTextActive: {
+    color: theme.colors.textBright,
+    fontWeight: '700',
   },
   idleCenteredContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingBottom: 120, // Shift button up from true center
+    paddingVertical: 14,
+  },
+  statusStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: theme.colors.card,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  gpsDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: theme.colors.success,
+  },
+  statusPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+    letterSpacing: 0.3,
+  },
+  activeSportHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  livePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 197, 94, 0.45)',
+  },
+  pausedPill: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: theme.colors.success,
+  },
+  pausedDot: {
+    backgroundColor: theme.colors.gold,
+  },
+  liveText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    letterSpacing: 1.4,
+  },
+  activeSportBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  activeSportText: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  watchNoteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: theme.colors.violetMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.35)',
+  },
+  watchNoteText: {
+    fontSize: 12,
+    color: theme.colors.text,
+    maxWidth: 260,
   },
   trackingScrollContent: {
-    paddingTop: 12,
-    paddingBottom: 180,
+    paddingTop: 8,
+    paddingBottom: 170,
   },
 });

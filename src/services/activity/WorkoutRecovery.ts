@@ -7,13 +7,14 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { GPSPoint } from './SimpleRunTracker';
+import type { MovementActivityType } from '../../config/activities';
 
 const CHECKPOINT_KEY = '@runstr:workout_checkpoint';
 const CHECKPOINT_INTERVAL_MS = 30000; // Save checkpoint every 30 seconds
 
 export interface WorkoutCheckpoint {
   sessionId: string;
-  activityType: 'running' | 'walking' | 'cycling';
+  activityType: MovementActivityType;
   startTime: number;
   distance: number;
   duration: number;
@@ -30,7 +31,7 @@ export class WorkoutRecovery {
    */
   startCheckpointing(
     sessionId: string,
-    activityType: 'running' | 'walking' | 'cycling',
+    activityType: MovementActivityType,
     startTime: number,
     getSessionData: () => {
       distance: number;

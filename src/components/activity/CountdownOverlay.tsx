@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   goText: {
-    fontSize: 100,
-    color: theme.colors.orangeBright, // Orange for GO
+    fontSize: 104,
+    color: theme.colors.violetBright,
   },
 });
