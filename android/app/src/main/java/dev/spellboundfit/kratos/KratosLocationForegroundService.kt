@@ -1,6 +1,7 @@
 package dev.spellboundfit.kratos
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,24 +14,76 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Pure-AOSP GNSS cold-start assistance helper ported from Roadstr's AndroidLocationManagerSource.
+ *
+ * Prompts the platform GNSS HAL to refresh PSDS/XTRA predicted orbits and NTP time
+ * via `LocationManager.sendExtraCommand` on a daemon thread with rate-limited cooldowns.
+ * Uses only whatever `/etc/gps.conf` or ROM proxy (e.g. GrapheneOS PSDS proxy) is configured —
+ * zero Google Play Services dependency.
+ */
+object KratosGnssAssistance {
+  private const val NEVER_PRIMED = Long.MIN_VALUE
+  private const val PRIME_COOLDOWN_COLD_MS = 30_000L
+  private const val PRIME_COOLDOWN_AFTER_FIX_MS = 30 * 60_000L
+  private val lastPrimeAttemptMs = AtomicLong(NEVER_PRIMED)
+  val liveFixSeen = AtomicBoolean(false)
+
+  private val executor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "kratos-gnss-assist").apply { isDaemon = true }
+  }
+
+  fun prime(locationManager: LocationManager?) {
+    val lm = locationManager ?: return
+    val now = SystemClock.elapsedRealtime()
+    val cooldown = if (liveFixSeen.get()) PRIME_COOLDOWN_AFTER_FIX_MS else PRIME_COOLDOWN_COLD_MS
+    val prev = lastPrimeAttemptMs.get()
+    if (prev != NEVER_PRIMED && now - prev < cooldown) return
+    if (!lastPrimeAttemptMs.compareAndSet(prev, now)) return
+
+    executor.execute {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val psdsOk = sendSafe(lm, "force_psds_injection")
+        if (!psdsOk) {
+          sendSafe(lm, "force_xtra_injection")
+        }
+        sendSafe(lm, "force_time_injection")
+      } else {
+        sendSafe(lm, "force_xtra_injection")
+        sendSafe(lm, "force_time_injection")
+      }
+    }
+  }
+
+  private fun sendSafe(lm: LocationManager, cmd: String): Boolean =
+    runCatching { lm.sendExtraCommand(LocationManager.GPS_PROVIDER, cmd, null) }.getOrDefault(false)
+}
 
 /**
  * Thread-safe bridge between [KratosLocationForegroundService] and [KratosLocationModule].
- * Buffers locations when JS is paused/backgrounded so zero distance is lost.
+ * Buffers locations when JS is paused/backgrounded so zero distance or route geometry is lost.
  */
 object KratosLocationBus {
-  private const val MAX_BUFFER_SIZE = 2000
+  private const val MAX_BUFFER_SIZE = 4000
 
   val isRunning = AtomicBoolean(false)
   private val buffer = ConcurrentLinkedQueue<Location>()
@@ -39,6 +92,7 @@ object KratosLocationBus {
   var listener: ((Location) -> Unit)? = null
 
   fun publish(location: Location) {
+    KratosGnssAssistance.liveFixSeen.set(true)
     val activeListener = listener
     if (activeListener != null) {
       try {
@@ -69,16 +123,13 @@ object KratosLocationBus {
 }
 
 /**
- * 100% AOSP ForegroundService using [android.location.LocationManager] directly.
- * Zero Google Play Services (`com.google.android.gms`) dependencies.
- *
- * Notification design for SpellboundFit / SpellboundOS compatibility:
- * The foreground service notification is explicitly marked `setOngoing(true)` and
- * `setOnlyAlertOnce(true)` on a low-importance channel (`kratos_tracking_active`).
- * SpellboundFit's `WatchNotificationListener` skips ongoing notifications so live
- * timer/distance updates stay on the phone without flooding SpellboundOS.
- * Discrete split/milestone and summary alerts are posted separately as non-ongoing
- * notifications by [KratosNotificationModule] so SpellboundFit forwards them cleanly.
+ * 100% AOSP ForegroundService using [android.location.LocationManager] directly,
+ * incorporating Roadstr's cold-start GNSS optimizations:
+ * - Zero Google Play Services (`com.google.android.gms`) dependencies
+ * - PSDS/XTRA + time injection assistance priming on daemon thread
+ * - API 31+ explicit `LocationRequest.QUALITY_HIGH_ACCURACY` with zero batching delay
+ * - Parallel `getCurrentLocation` initial fresh-fix probe on API 30+
+ * - Silent ongoing notification on `kratos_tracking_active` (ignored by SpellboundFit watch mirror)
  */
 class KratosLocationForegroundService : Service(), LocationListener {
 
@@ -96,9 +147,10 @@ class KratosLocationForegroundService : Service(), LocationListener {
     const val EXTRA_TITLE = "notification_title"
     const val EXTRA_BODY = "notification_body"
 
-    private const val DEFAULT_TIME_INTERVAL_MS = 2000L
-    private const val DEFAULT_MIN_DISTANCE_M = 2.0f
-    private const val WAKELOCK_TIMEOUT_MS = 12L * 60L * 60L * 1000L // 12h cap for ultras/rides
+    private const val DEFAULT_TIME_INTERVAL_MS = 1000L
+    private const val DEFAULT_MIN_DISTANCE_M = 0f
+    private const val MAX_INITIAL_FIX_AGE_NANOS = 10_000_000_000L
+    private const val WAKELOCK_TIMEOUT_MS = 12L * 60L * 60L * 1000L
   }
 
   private var locationManager: LocationManager? = null
@@ -106,6 +158,9 @@ class KratosLocationForegroundService : Service(), LocationListener {
   private var currentTitle: String = "Kratos"
   private var currentBody: String = "Tracking workout via AOSP GPS..."
   private var listening = false
+  private var initialFixSignal: CancellationSignal? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val mainExecutor = Executor { runnable -> mainHandler.post(runnable) }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -218,6 +273,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
     return fine || coarse
   }
 
+  @SuppressLint("MissingPermission")
   private fun startLocationUpdates(minTimeMs: Long, minDistanceM: Float) {
     val lm = locationManager ?: return
     if (!hasLocationPermission()) {
@@ -225,6 +281,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
       return
     }
     if (listening) {
+      cancelInitialFixRequest()
       try {
         lm.removeUpdates(this)
       } catch (_: SecurityException) {
@@ -232,20 +289,34 @@ class KratosLocationForegroundService : Service(), LocationListener {
       listening = false
     }
 
+    // Prime PSDS/XTRA orbits & NTP time non-blockingly for faster cold GNSS lock
+    KratosGnssAssistance.prime(lm)
+
     var registeredAny = false
 
-    // Primary: pure hardware GNSS via AOSP GPS_PROVIDER (zero Play Services)
+    // Primary: pure hardware GNSS via AOSP GPS_PROVIDER with zero-batching API 31+ request
     try {
       if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-        lm.requestLocationUpdates(
-          LocationManager.GPS_PROVIDER,
-          minTimeMs,
-          minDistanceM,
-          this,
-          Looper.getMainLooper(),
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          val request = LocationRequest.Builder(minTimeMs)
+            .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+            .setMinUpdateIntervalMillis(0L)
+            .setMaxUpdateDelayMillis(0L)
+            .setMinUpdateDistanceMeters(minDistanceM)
+            .build()
+          lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, request, mainExecutor, this)
+        } else {
+          lm.requestLocationUpdates(
+            LocationManager.GPS_PROVIDER,
+            minTimeMs,
+            minDistanceM,
+            this,
+            Looper.getMainLooper(),
+          )
+        }
         registeredAny = true
-        Log.i(TAG, "Subscribed to AOSP GPS_PROVIDER (${minTimeMs}ms, ${minDistanceM}m)")
+        requestInitialFreshFix(lm)
+        Log.i(TAG, "Subscribed to AOSP GPS_PROVIDER (${minTimeMs}ms, ${minDistanceM}m, zero-batching)")
       }
     } catch (e: SecurityException) {
       Log.e(TAG, "SecurityException subscribing to GPS_PROVIDER", e)
@@ -280,6 +351,31 @@ class KratosLocationForegroundService : Service(), LocationListener {
     listening = registeredAny
   }
 
+  @SuppressLint("MissingPermission")
+  private fun requestInitialFreshFix(lm: LocationManager) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    cancelInitialFixRequest()
+    val signal = CancellationSignal()
+    initialFixSignal = signal
+    runCatching {
+      lm.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, mainExecutor) { loc ->
+        if (initialFixSignal !== signal || !listening) return@getCurrentLocation
+        initialFixSignal = null
+        if (loc == null) return@getCurrentLocation
+        val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
+        if (ageNanos in 0L..MAX_INITIAL_FIX_AGE_NANOS) {
+          KratosLocationBus.publish(loc)
+        }
+      }
+    }
+  }
+
+  private fun cancelInitialFixRequest() {
+    val signal = initialFixSignal ?: return
+    initialFixSignal = null
+    runCatching { signal.cancel() }
+  }
+
   private fun acquireWakeLock() {
     try {
       if (wakeLock?.isHeld == true) return
@@ -306,6 +402,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
 
   private fun stopTrackingInternal() {
     KratosLocationBus.isRunning.set(false)
+    cancelInitialFixRequest()
     try {
       if (listening) {
         locationManager?.removeUpdates(this)
@@ -321,10 +418,12 @@ class KratosLocationForegroundService : Service(), LocationListener {
   }
 
   override fun onLocationChanged(location: Location) {
+    cancelInitialFixRequest()
     KratosLocationBus.publish(location)
   }
 
   override fun onLocationChanged(locations: MutableList<Location>) {
+    cancelInitialFixRequest()
     for (loc in locations) {
       KratosLocationBus.publish(loc)
     }

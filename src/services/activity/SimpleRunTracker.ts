@@ -39,6 +39,13 @@ import {
   normalizeMovementActivityType,
   type MovementActivityType,
 } from '../../config/activities';
+import {
+  computeAltitudeStats,
+  inferTerrain,
+  vincentyMeters,
+  type RoutePoint,
+  type TerrainType,
+} from '../../utils/routeGeometry';
 
 // Storage keys
 // MEMORY-ONLY ARCHITECTURE: GPS points are NOT stored, only metrics for crash recovery
@@ -69,11 +76,17 @@ export interface RunSession {
   duration: number; // seconds
   pausedDuration: number; // seconds
   pauseCount: number;
-  gpsPoints?: GPSPoint[]; // MEMORY-ONLY: Optional, only populated for route display during tracking
+  gpsPoints?: GPSPoint[]; // Last 100 points
+  routePoints?: RoutePoint[]; // Full recorded 2D GPS track (encrypted at rest on-device)
   presetDistance?: number; // Optional race preset distance in meters
   splits?: Split[]; // Activity-specific distance splits (1km foot/snow, 5km bike)
   elevationGain?: number; // Total elevation gain D+ in meters
   elevationLoss?: number; // Total elevation loss D- in meters
+  altitudeMin?: number; // Minimum altitude in meters
+  altitudeMax?: number; // Maximum altitude in meters
+  altitudeAvg?: number; // Average altitude in meters
+  elevationProfile?: number[]; // Downsampled altitude sparkline
+  terrain?: TerrainType; // Auto-inferred terrain classification
   currentSpeedKmh?: number; // Live speed in km/h
   avgSpeedKmh?: number; // Average speed in km/h
   maxSpeedKmh?: number; // Peak speed in km/h
@@ -220,7 +233,15 @@ export class SimpleRunTracker {
 
   // MEMORY-ONLY ARCHITECTURE: GPS points stored in memory only, never persisted
   // Distance, elevation (D+/D-), and speed are calculated incrementally as points arrive
-  private cachedGpsPoints: GPSPoint[] = []; // Only last 100 points for route display
+  private cachedGpsPoints: GPSPoint[] = []; // Last 100 points
+  private recordedRoute: RoutePoint[] = []; // Full recorded 2D route track for live map & encrypted save
+  private lastCursor: {
+    lat: number;
+    lon: number;
+    heading?: number | null;
+    accuracy?: number | null;
+    altitude?: number | null;
+  } | null = null;
   private lastGpsPoint: GPSPoint | null = null; // Last point for incremental distance
   private lastFilteredPoint: GPSPoint | null = null; // Stage-1 filter reference
   private runningDistance: number = 0; // Incrementally calculated distance (meters)
@@ -316,6 +337,8 @@ export class SimpleRunTracker {
 
     // MEMORY-ONLY ARCHITECTURE: Reset GPS state for new session
     this.cachedGpsPoints = [];
+    this.recordedRoute = [];
+    this.lastCursor = null;
     this.lastGpsPoint = null;
     this.lastFilteredPoint = null;
     this.runningDistance = 0;
@@ -431,6 +454,13 @@ export class SimpleRunTracker {
       this.locationUnsubscribe = null;
     }
     this.locationUnsubscribe = aospLocationService.subscribe((loc) => {
+      this.lastCursor = {
+        lat: loc.coords.latitude,
+        lon: loc.coords.longitude,
+        heading: loc.coords.heading,
+        accuracy: loc.coords.accuracy,
+        altitude: loc.coords.altitude,
+      };
       this.handleIncomingAospLocations([loc]);
     });
   }
@@ -686,6 +716,9 @@ export class SimpleRunTracker {
     const maxSpeedKmh = Math.max(this.maxSpeedKmh, avgSpeedKmh);
     const splits = this.splitTracker.getSplits();
     const completedActivity = getActivityConfig(this.activityType);
+    const routePoints = [...this.recordedRoute];
+    const altStats = computeAltitudeStats(routePoints);
+    const terrain = inferTerrain(this.activityType, distance, elevationGain);
 
     const session: RunSession = {
       id: this.sessionId || `kratos_${this.activityType}_${Date.now()}`,
@@ -700,6 +733,13 @@ export class SimpleRunTracker {
       splits: splits.length > 0 ? splits : undefined,
       elevationGain,
       elevationLoss,
+      altitudeMin: altStats.minM,
+      altitudeMax: altStats.maxM,
+      altitudeAvg: altStats.avgM,
+      elevationProfile: altStats.profile.length >= 2 ? altStats.profile : undefined,
+      terrain,
+      routePoints: routePoints.length > 0 ? routePoints : undefined,
+      gpsPoints: this.cachedGpsPoints.length > 0 ? [...this.cachedGpsPoints] : undefined,
       currentSpeedKmh: 0,
       avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
       maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
@@ -748,6 +788,8 @@ export class SimpleRunTracker {
 
     // MEMORY-ONLY ARCHITECTURE: Reset GPS state
     this.cachedGpsPoints = [];
+    this.recordedRoute = [];
+    this.lastCursor = null;
     this.lastGpsPoint = null;
     this.lastFilteredPoint = null;
     this.runningDistance = 0;
@@ -789,6 +831,14 @@ export class SimpleRunTracker {
    * Get current session data (for live UI updates)
    * MEMORY-ONLY ARCHITECTURE: Uses incrementally calculated distance and elevation
    */
+  getRecordedRoute(): RoutePoint[] {
+    return this.recordedRoute;
+  }
+
+  getCurrentCursor() {
+    return this.lastCursor;
+  }
+
   getCurrentSession(): Partial<RunSession> | null {
     if (!this.isTracking) {
       return null;
@@ -948,11 +998,17 @@ export class SimpleRunTracker {
       }
     }
 
-    // MEMORY-ONLY ARCHITECTURE: Calculate incremental distance & speed for each point
+    // Calculate incremental WGS-84 Vincenty distance, speed, and append to recorded 2D route
     const activityConfig = getActivityConfig(this.activityType);
+    const MAX_ROUTE_POINTS = 12000;
     for (const point of points) {
       if (this.lastGpsPoint) {
-        const increment = this.haversineDistance(this.lastGpsPoint, point);
+        const increment = vincentyMeters(
+          this.lastGpsPoint.latitude,
+          this.lastGpsPoint.longitude,
+          point.latitude,
+          point.longitude
+        );
         const dtSec = (point.timestamp - this.lastGpsPoint.timestamp) / 1000;
 
         if (increment >= activityConfig.gps.minDistance) {
@@ -968,7 +1024,6 @@ export class SimpleRunTracker {
             : 0;
         if (rawSpeedMs >= 0 && rawSpeedMs <= activityConfig.gps.maxSpeed) {
           const sampleKmh = rawSpeedMs * 3.6;
-          // Exponential moving average for smooth live readout
           this.currentSpeedKmh =
             this.currentSpeedKmh === 0
               ? sampleKmh
@@ -978,6 +1033,33 @@ export class SimpleRunTracker {
           }
         }
       }
+
+      // Append to full recorded 2D route (decimate stationary jitter < 2.5m within 5s)
+      const prevRoutePt = this.recordedRoute[this.recordedRoute.length - 1];
+      const shouldAppendRoute =
+        !prevRoutePt ||
+        vincentyMeters(prevRoutePt.lat, prevRoutePt.lon, point.latitude, point.longitude) >= 2.5 ||
+        point.timestamp - prevRoutePt.ts >= 5000;
+      if (shouldAppendRoute) {
+        if (this.recordedRoute.length >= MAX_ROUTE_POINTS) {
+          this.recordedRoute = this.recordedRoute.filter((_, idx) => idx % 2 === 0);
+        }
+        this.recordedRoute.push({
+          lat: point.latitude,
+          lon: point.longitude,
+          alt:
+            point.altitude !== undefined && Number.isFinite(point.altitude)
+              ? Math.round(point.altitude * 10) / 10
+              : undefined,
+          ts: point.timestamp,
+          spd:
+            point.speed !== undefined && point.speed >= 0
+              ? Math.round(point.speed * 100) / 100
+              : undefined,
+          acc: point.accuracy !== undefined ? Math.round(point.accuracy) : undefined,
+        });
+      }
+
       this.lastGpsPoint = point;
     }
 

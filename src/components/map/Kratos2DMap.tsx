@@ -1,0 +1,540 @@
+/**
+ * Kratos2DMap - Lightweight pure-2D Slippy-Tile Map + Route Polyline + Roadstr Directional Cursor
+ *
+ * ZERO MapLibre, ZERO WebView, ZERO Google Maps / GMS:
+ * - Pure Web Mercator 2D tile grid (256x256 dark-mode Carto/OSM raster tiles over an
+ *   obsidian topographic fallback grid so it stays crisp even offline).
+ * - SVG recorded route polyline in glowing Nostr Violet.
+ * - Roadstr-inspired directional arrow cursor (ported from NativeMapCursorOverlayView.kt)
+ *   with GPS accuracy halo ring.
+ * - Dynamic metric/imperial 2D scale bar & optional zoom +/- controls.
+ */
+
+import React, { useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  StyleSheet,
+  type LayoutChangeEvent,
+} from 'react-native';
+import Svg, {
+  Circle,
+  Defs,
+  G,
+  Line,
+  LinearGradient as SvgLinearGradient,
+  Path,
+  Polyline,
+  Stop,
+} from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
+import { theme } from '../../styles/theme';
+import {
+  computeFitViewport,
+  latLonToWorldPx,
+  metersPerPixel,
+  type RoutePoint,
+} from '../../utils/routeGeometry';
+
+const TILE_SIZE = 256;
+// Clean dark raster map tiles (zero Google, free OSM-derived CARTO Dark Matter)
+const TILE_URL_TEMPLATE = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+
+export interface CursorPosition {
+  lat: number;
+  lon: number;
+  heading?: number | null;
+  accuracy?: number | null;
+}
+
+interface Kratos2DMapProps {
+  mode: 'live' | 'summary' | 'preview';
+  points: RoutePoint[];
+  cursor?: CursorPosition | null;
+  height?: number;
+  accentColor?: string;
+  distanceLabel?: string;
+  showZoomControls?: boolean;
+  onRecenter?: () => void;
+}
+
+function formatScaleBar(rawMeters: number): { label: string; meters: number } {
+  const steps = [10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000];
+  let best = steps[0];
+  for (const s of steps) {
+    if (s <= rawMeters) best = s;
+    else break;
+  }
+  return {
+    meters: best,
+    label: best >= 1000 ? `${best / 1000} km` : `${best} m`,
+  };
+}
+
+export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
+  mode,
+  points,
+  cursor,
+  height = 220,
+  accentColor = theme.colors.violetBright,
+  distanceLabel,
+  showZoomControls = mode === 'live',
+}) => {
+  const [size, setSize] = useState({ width: 340, height });
+  const [liveZoom, setLiveZoom] = useState(16);
+
+  const handleLayout = (e: LayoutChangeEvent) => {
+    const { width, height: h } = e.nativeEvent.layout;
+    if (width > 0 && h > 0 && (Math.abs(width - size.width) > 2 || Math.abs(h - size.height) > 2)) {
+      setSize({ width, height: h });
+    }
+  };
+
+  // Resolve viewport center + zoom
+  const viewport = useMemo(() => {
+    if (mode === 'summary' && points.length >= 2) {
+      return computeFitViewport(points, size.width, size.height, 34, 4, 17);
+    }
+    if (cursor) {
+      return {
+        centerLat: cursor.lat,
+        centerLon: cursor.lon,
+        zoom: mode === 'preview' ? 15 : liveZoom,
+      };
+    }
+    if (points.length > 0) {
+      const last = points[points.length - 1];
+      return {
+        centerLat: last.lat,
+        centerLon: last.lon,
+        zoom: mode === 'preview' ? 15 : liveZoom,
+      };
+    }
+    return null;
+  }, [mode, points, cursor, size.width, size.height, liveZoom]);
+
+  // Compute slippy tiles covering viewport
+  const tileLayer = useMemo(() => {
+    if (!viewport) return { tiles: [], centerWorld: { x: 0, y: 0 } };
+    const z = Math.max(2, Math.min(18, Math.round(viewport.zoom)));
+    const centerWorld = latLonToWorldPx(viewport.centerLat, viewport.centerLon, z, TILE_SIZE);
+    const maxTileIdx = Math.pow(2, z);
+
+    const leftWorld = centerWorld.x - size.width / 2;
+    const topWorld = centerWorld.y - size.height / 2;
+    const rightWorld = centerWorld.x + size.width / 2;
+    const bottomWorld = centerWorld.y + size.height / 2;
+
+    const minTx = Math.floor(leftWorld / TILE_SIZE);
+    const maxTx = Math.floor(rightWorld / TILE_SIZE);
+    const minTy = Math.max(0, Math.floor(topWorld / TILE_SIZE));
+    const maxTy = Math.min(maxTileIdx - 1, Math.floor(bottomWorld / TILE_SIZE));
+
+    const tiles: Array<{ key: string; uri: string; left: number; top: number }> = [];
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const wrappedTx = ((tx % maxTileIdx) + maxTileIdx) % maxTileIdx;
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        const left = tx * TILE_SIZE - leftWorld;
+        const top = ty * TILE_SIZE - topWorld;
+        const uri = TILE_URL_TEMPLATE
+          .replace('{z}', String(z))
+          .replace('{x}', String(wrappedTx))
+          .replace('{y}', String(ty));
+        tiles.push({ key: `${z}_${tx}_${ty}`, uri, left, top });
+      }
+    }
+    return { tiles, centerWorld, z };
+  }, [viewport, size.width, size.height]);
+
+  // Project route points to screen SVG coords
+  const projected = useMemo(() => {
+    if (!viewport || tileLayer.z === undefined) {
+      return { polylineStr: '', startPt: null, endPt: null, cursorPt: null, accuracyRadiusPx: 0 };
+    }
+    const z = tileLayer.z;
+    const halfW = size.width / 2;
+    const halfH = size.height / 2;
+    const cx = tileLayer.centerWorld.x;
+    const cy = tileLayer.centerWorld.y;
+
+    const toScreen = (lat: number, lon: number) => {
+      const w = latLonToWorldPx(lat, lon, z, TILE_SIZE);
+      return { x: w.x - cx + halfW, y: w.y - cy + halfH };
+    };
+
+    // Subsample only for rendering speed if > 600 points
+    const stride = points.length > 600 ? Math.ceil(points.length / 600) : 1;
+    const coords: string[] = [];
+    let startPt: { x: number; y: number } | null = null;
+    let endPt: { x: number; y: number } | null = null;
+
+    for (let i = 0; i < points.length; i += stride) {
+      const s = toScreen(points[i].lat, points[i].lon);
+      if (i === 0) startPt = s;
+      coords.push(`${s.x.toFixed(1)},${s.y.toFixed(1)}`);
+    }
+    if (points.length > 0) {
+      endPt = toScreen(points[points.length - 1].lat, points[points.length - 1].lon);
+      if ((points.length - 1) % stride !== 0) {
+        coords.push(`${endPt.x.toFixed(1)},${endPt.y.toFixed(1)}`);
+      }
+    }
+
+    const cursorPt = cursor ? toScreen(cursor.lat, cursor.lon) : endPt;
+    const mpp = metersPerPixel(viewport.centerLat, z);
+    const accuracyRadiusPx =
+      cursor?.accuracy && cursor.accuracy > 0
+        ? Math.max(10, Math.min(48, cursor.accuracy / mpp))
+        : 0;
+
+    return {
+      polylineStr: coords.join(' '),
+      startPt,
+      endPt,
+      cursorPt,
+      accuracyRadiusPx,
+    };
+  }, [viewport, tileLayer, points, cursor, size.width, size.height]);
+
+  // Dynamic 2D scale bar (~72px target width)
+  const scaleInfo = useMemo(() => {
+    if (!viewport || tileLayer.z === undefined) return null;
+    const mpp = metersPerPixel(viewport.centerLat, tileLayer.z);
+    const bar = formatScaleBar(mpp * 80);
+    return {
+      label: bar.label,
+      widthPx: Math.max(28, Math.min(96, bar.meters / mpp)),
+    };
+  }, [viewport, tileLayer.z]);
+
+  const headingDeg =
+    cursor?.heading !== null && cursor?.heading !== undefined && cursor.heading >= 0
+      ? cursor.heading
+      : 0;
+
+  return (
+    <View style={[styles.frame, { height }]} onLayout={handleLayout}>
+      {/* Offline-safe subtle topographic dark grid backdrop */}
+      <Svg width={size.width} height={size.height} style={StyleSheet.absoluteFill}>
+        {[0.25, 0.5, 0.75].map((f) => (
+          <React.Fragment key={f}>
+            <Line
+              x1={0}
+              y1={size.height * f}
+              x2={size.width}
+              y2={size.height * f}
+              stroke="rgba(139, 92, 246, 0.08)"
+              strokeWidth={1}
+            />
+            <Line
+              x1={size.width * f}
+              y1={0}
+              x2={size.width * f}
+              y2={size.height}
+              stroke="rgba(139, 92, 246, 0.08)"
+              strokeWidth={1}
+            />
+          </React.Fragment>
+        ))}
+      </Svg>
+
+      {/* Pure 2D Slippy Raster Tiles (zero MapLibre) */}
+      {viewport && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {tileLayer.tiles.map((t) => (
+            <Image
+              key={t.key}
+              source={{ uri: t.uri }}
+              style={[
+                styles.tile,
+                {
+                  left: t.left,
+                  top: t.top,
+                },
+              ]}
+              resizeMode="cover"
+            />
+          ))}
+          {/* Subtle obsidian tint overlay so neon violet route pops cleanly */}
+          <View style={styles.tintOverlay} />
+        </View>
+      )}
+
+      {/* Vector Route Polyline + Start/Finish Markers + Roadstr Directional Cursor */}
+      {viewport ? (
+        <Svg
+          width={size.width}
+          height={size.height}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        >
+          <Defs>
+            <SvgLinearGradient id="kratosArrowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0%" stopColor="#E9D5FF" />
+              <Stop offset="50%" stopColor={accentColor} />
+              <Stop offset="100%" stopColor="#6D28D9" />
+            </SvgLinearGradient>
+          </Defs>
+
+          {projected.polylineStr.length > 0 && (
+            <>
+              {/* Soft outer violet route glow */}
+              <Polyline
+                points={projected.polylineStr}
+                fill="none"
+                stroke={accentColor}
+                strokeWidth={9}
+                strokeOpacity={0.28}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {/* Main crisp route line */}
+              <Polyline
+                points={projected.polylineStr}
+                fill="none"
+                stroke={accentColor}
+                strokeWidth={4.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {/* Bright core highlight */}
+              <Polyline
+                points={projected.polylineStr}
+                fill="none"
+                stroke="#F5F3FF"
+                strokeWidth={1.5}
+                strokeOpacity={0.85}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
+
+          {/* Start pin (Emerald) */}
+          {projected.startPt && (
+            <G>
+              <Circle
+                cx={projected.startPt.x}
+                cy={projected.startPt.y}
+                r={7}
+                fill="#22C55E"
+                stroke="#07060B"
+                strokeWidth={2}
+              />
+            </G>
+          )}
+
+          {/* Finish pin in summary mode */}
+          {mode === 'summary' && projected.endPt && points.length > 1 && (
+            <G>
+              <Circle
+                cx={projected.endPt.x}
+                cy={projected.endPt.y}
+                r={10}
+                fill="rgba(168, 85, 247, 0.3)"
+              />
+              <Circle
+                cx={projected.endPt.x}
+                cy={projected.endPt.y}
+                r={6.5}
+                fill="#F59E0B"
+                stroke="#07060B"
+                strokeWidth={2}
+              />
+            </G>
+          )}
+
+          {/* Live / Preview Directional Cursor (ported from Roadstr NativeMapCursorOverlayView.kt) */}
+          {mode !== 'summary' && projected.cursorPt && (
+            <G>
+              {projected.accuracyRadiusPx > 0 && (
+                <Circle
+                  cx={projected.cursorPt.x}
+                  cy={projected.cursorPt.y}
+                  r={projected.accuracyRadiusPx}
+                  fill="rgba(139, 92, 246, 0.14)"
+                  stroke="rgba(168, 85, 247, 0.4)"
+                  strokeWidth={1}
+                />
+              )}
+              <G
+                transform={`translate(${projected.cursorPt.x}, ${projected.cursorPt.y}) rotate(${headingDeg}) translate(-24, -22)`}
+              >
+                <Path
+                  d="M 24 5.5 L 36 33 C 36.3 33.7 35.6 34.4 34.9 34.1 L 24 29.6 L 13.1 34.1 C 12.4 34.4 11.7 33.7 12 33 Z"
+                  fill="url(#kratosArrowGrad)"
+                  stroke="#07060B"
+                  strokeWidth={1.8}
+                  strokeLinejoin="round"
+                />
+                <Line
+                  x1={24}
+                  y1={10}
+                  x2={24}
+                  y2={25.5}
+                  stroke="rgba(255,255,255,0.65)"
+                  strokeWidth={1.4}
+                  strokeLinecap="round"
+                />
+              </G>
+            </G>
+          )}
+        </Svg>
+      ) : (
+        <View style={styles.emptyOverlay}>
+          <Ionicons name="navigate-circle-outline" size={28} color={theme.colors.violetBright} />
+          <Text style={styles.emptyText}>Acquiring AOSP GNSS lock...</Text>
+        </View>
+      )}
+
+      {/* Top-left live Distance Meter pill */}
+      {distanceLabel && (
+        <View style={styles.distanceBadge}>
+          <Ionicons name="git-branch-outline" size={12} color={theme.colors.violetBright} />
+          <Text style={styles.distanceBadgeText}>{distanceLabel}</Text>
+        </View>
+      )}
+
+      {/* Zoom +/- controls in live mode */}
+      {showZoomControls && viewport && (
+        <View style={styles.zoomControls}>
+          <TouchableOpacity
+            style={styles.zoomBtn}
+            onPress={() => setLiveZoom((z) => Math.min(18, z + 1))}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="add" size={16} color={theme.colors.textBright} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.zoomBtn}
+            onPress={() => setLiveZoom((z) => Math.max(12, z - 1))}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="remove" size={16} color={theme.colors.textBright} />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Bottom scale bar + OSM attribution */}
+      {scaleInfo && (
+        <View style={styles.bottomBar} pointerEvents="none">
+          <View style={styles.scaleWrap}>
+            <View style={[styles.scaleLine, { width: scaleInfo.widthPx }]} />
+            <Text style={styles.scaleLabel}>{scaleInfo.label}</Text>
+          </View>
+          <Text style={styles.attribution}>© OSM • CARTO</Text>
+        </View>
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  frame: {
+    width: '100%',
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: '#0C0A14',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.28)',
+    position: 'relative',
+  },
+  tile: {
+    position: 'absolute',
+    width: TILE_SIZE + 0.5,
+    height: TILE_SIZE + 0.5,
+  },
+  tintOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(11, 8, 22, 0.22)',
+  },
+  emptyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  emptyText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+    letterSpacing: 0.3,
+  },
+  distanceBadge: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(11, 10, 18, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(168, 85, 247, 0.4)',
+  },
+  distanceBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    fontVariant: ['tabular-nums'],
+  },
+  zoomControls: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    gap: 6,
+  },
+  zoomBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: 'rgba(11, 10, 18, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomBar: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 8,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  scaleWrap: {
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  scaleLine: {
+    height: 3,
+    borderBottomWidth: 2,
+    borderLeftWidth: 1.5,
+    borderRightWidth: 1.5,
+    borderColor: theme.colors.textSecondary,
+  },
+  scaleLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: theme.colors.textSecondary,
+    backgroundColor: 'rgba(7, 6, 11, 0.65)',
+    paddingHorizontal: 4,
+    borderRadius: 4,
+  },
+  attribution: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: 'rgba(196, 190, 218, 0.6)',
+    backgroundColor: 'rgba(7, 6, 11, 0.65)',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+});
+
+export default Kratos2DMap;

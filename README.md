@@ -38,7 +38,9 @@
 - **0 Google Play Services (`com.google.android.gms`)** — hard-excluded in Gradle (`configurations.all`) and verified against `releaseRuntimeClasspath`.
 - **0 Firebase / FCM (`com.google.firebase`)** — all workout and social alerts use pure Android `NotificationCompat` channels.
 - **0 Health Connect & 0 MediaPipe** — removed completely along with all iOS / Apple HealthKit code.
-- **100% AOSP Hardware GNSS (`KratosLocationForegroundService`)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER` with AOSP `FUSED_PROVIDER` / `NETWORK_PROVIDER` fallback), `PARTIAL_WAKE_LOCK`, and thread-safe background location buffering (`KratosLocationBus`).
+- **100% AOSP Hardware GNSS (`KratosLocationForegroundService` + Roadstr Cold-Start Engine)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER`) with non-blocking PSDS/XTRA + NTP time injection priming, API 31+ zero-batching `QUALITY_HIGH_ACCURACY` requests, parallel `getCurrentLocation` initial probes, multi-provider cached seeding, live `GnssStatus` satellite telemetry, and pre-workout GNSS warm-up with a 5-second stop grace window.
+- **Lightweight Pure-2D Map & Route Recorder (Zero MapLibre)** — slippy-tile dark raster 2D map with offline topographic grid fallback, WGS-84 Vincenty distance, Roadstr directional arrow cursor, live violet route polyline, post-workout elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+- **Hardware-Backed Encrypted On-Device Vault (`KratosCryptoModule`)** — every workout and full GPS route track is stored locally encrypted at rest using **AndroidKeyStore AES-256-GCM** with random 12-byte nonces and key-bound AAD.
 
 ---
 
@@ -84,7 +86,8 @@ Kratos is engineered to interoperate natively and offline-first with **Spellboun
 ## Nostr Sovereignty
 
 - **Instant Local Identity** or **NIP-55 External Signer ([Amber](https://github.com/greenart7c3/Amber))** or encrypted on-device `nsec` import (Android Keystore).
-- **NIP-101e (`kind: 1301`) Workout Notes** with `client: Kratos`, `elevation_gain`, `elevation_loss`, `avg_speed`, and `max_speed`.
+- **NIP-101e (`kind: 1301`) Workout Notes** with `client: Kratos`, `elevation_gain`, `elevation_loss`, `altitude_min`, `altitude_max`, `terrain`, `avg_speed`, `max_speed`, and `calories`.
+- **Opt-In Route Map Publishing (`kind: 33301`)**: Toggle **"Include Route Map on Nostr"** in the post-workout summary. When **ON**, Kratos attaches an RDP-simplified encoded `polyline` + `g` geohash to `kind: 1301` and publishes an addressable `kind: 33301` GeoJSON `Feature(LineString)` route map event. When **OFF**, all GPS coordinates and map tags are stripped completely and only distance & workout stats are published.
 - **Weekly Nostr Arena Leaderboard** aggregated directly from public relays.
 
 ---

@@ -1,17 +1,44 @@
 /**
- * Builds the tags and content of a run's kind 1301 note. Pure: no Nostr or
- * React Native imports, so it can be checked with `npx tsx`.
+ * Builds Nostr workout events for Kratos (pure TypeScript — zero RN/NDK imports):
  *
- * Format: docs/KIND_1301_SPEC.md. RUNSTR only tracks and publishes runs.
+ * 1. `buildRun1301`: Standard NIP-101e `kind: 1301` workout event.
+ *    - Always includes non-identifying telemetry (distance, duration, pace/speed,
+ *      calories, elevation D+/D-, altitude min/max, terrain, splits).
+ *    - ONLY includes map/location tags (`polyline`, `g` geohash, `bounds`) when
+ *      the user explicitly leaves `includeRouteMap: true`. When toggled OFF,
+ *      ALL coordinates and spatial metadata are stripped completely.
+ *
+ * 2. `buildRouteMapEvent33301`: Addressable Kratos Route Map event (`kind: 33301`,
+ *    NIP-33 parameterized replaceable) carrying compact GeoJSON LineString +
+ *    encoded polyline + altitude/terrain/calories telemetry, cross-linked to
+ *    the `kind: 1301` workout via an `e` tag. Published ONLY when `includeRouteMap`
+ *    is explicitly enabled.
  */
 
 import type { Workout } from '../../types/workout';
 import type { Split } from '../activity/SplitTrackingService';
 import { getActivityConfig } from '../../config/activities';
+import {
+  computeRouteBounds,
+  encodeGeohash,
+  encodePolyline,
+  simplifyRoutePoints,
+  type RoutePoint,
+  type TerrainType,
+} from '../../utils/routeGeometry';
+
+export const KRATOS_ROUTE_MAP_KIND = 33301;
 
 export interface PublishableWorkout extends Workout {
   elevationGain?: number;
   elevationLoss?: number;
+  altitudeMin?: number;
+  altitudeMax?: number;
+  altitudeAvg?: number;
+  terrain?: TerrainType;
+  routePoints?: RoutePoint[];
+  /** Explicit privacy switch: when false/omitted, zero GPS coordinates or map tags are published. */
+  includeRouteMap?: boolean;
   unitSystem?: 'metric' | 'imperial';
   nostrEventId?: string;
   sourceApp?: string;
@@ -23,15 +50,15 @@ export interface PublishableWorkout extends Workout {
 }
 
 /**
- * Only these tags are ever published. Default-deny: a tag added to the
- * builder later stays private until it is listed here. Reward, routing and
- * anti-cheat tags must never be added.
+ * Default-deny allowlist for public kind 1301 tags.
+ * Spatial tags (`polyline`, `g`, `bounds`) are only emitted when `includeRouteMap === true`.
  */
 const PUBLIC_TAGS = new Set([
   'd', 'title', 'exercise', 'duration', 'source', 'client', 't', 'distance',
-  'elevation_gain', 'elevation_loss', 'calories', 'steps', 'split',
-  'split_pace', 'avg_pace', 'avg_speed', 'max_speed', 'data_points',
-  'recording_pauses', 'workout_start_time',
+  'elevation_gain', 'elevation_loss', 'altitude_min', 'altitude_max', 'terrain',
+  'calories', 'steps', 'split', 'split_pace', 'avg_pace', 'avg_speed', 'max_speed',
+  'data_points', 'recording_pauses', 'workout_start_time',
+  'polyline', 'g', 'bounds',
 ]);
 
 const pad = (n: number) => n.toString().padStart(2, '0');
@@ -76,12 +103,26 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
 
   if (workout.distance && workout.distance > 0) {
     const km = (workout.distance / 1000).toFixed(2);
-    tags.push(imperial
-      ? ['distance', (parseFloat(km) * 0.621371).toFixed(2), 'mi']
-      : ['distance', km, 'km']);
+    tags.push(
+      imperial
+        ? ['distance', (parseFloat(km) * 0.621371).toFixed(2), 'mi']
+        : ['distance', km, 'km']
+    );
   }
   if (workout.elevationGain && workout.elevationGain > 0) {
     tags.push(['elevation_gain', ...imperialHeight(workout.elevationGain, imperial)]);
+  }
+  if (workout.elevationLoss && workout.elevationLoss > 0) {
+    tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
+  }
+  if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
+    tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
+  }
+  if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
+    tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+  }
+  if (workout.terrain) {
+    tags.push(['terrain', workout.terrain]);
   }
   if (workout.calories && workout.calories > 0) {
     tags.push(['calories', Math.round(workout.calories).toString()]);
@@ -95,11 +136,12 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
   if (splits.length > 0) {
     for (const s of splits) tags.push(['split', s.number.toString(), formatDurationHHMMSS(s.elapsedTime)]);
     for (const s of splits) tags.push(['split_pace', s.number.toString(), Math.round(s.splitTime).toString()]);
-    // Split paces are seconds per km; convert the average for imperial users
     const avgPerKm = splits.reduce((sum, s) => sum + s.splitTime, 0) / splits.length;
-    tags.push(imperial
-      ? ['avg_pace', formatPaceMMSS(avgPerKm * 1.60934), 'min/mi']
-      : ['avg_pace', formatPaceMMSS(avgPerKm), 'min/km']);
+    tags.push(
+      imperial
+        ? ['avg_pace', formatPaceMMSS(avgPerKm * 1.60934), 'min/mi']
+        : ['avg_pace', formatPaceMMSS(avgPerKm), 'min/km']
+    );
   }
 
   if (workout.speed && workout.speed > 0) {
@@ -111,12 +153,33 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
     tags.push(['max_speed', maxSpeedVal.toFixed(1), imperial ? 'mph' : 'km/h']);
   }
 
-  if (workout.elevationLoss && workout.elevationLoss > 0) {
-    tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
-  }
-  if (workout.positions && workout.positions.length > 0) {
+  // Spatial map tags ONLY when user explicitly opted in to share route map
+  if (workout.includeRouteMap === true && workout.routePoints && workout.routePoints.length >= 2) {
+    const simplified = simplifyRoutePoints(workout.routePoints, 8, 200);
+    const polyline = encodePolyline(simplified);
+    const bounds = computeRouteBounds(simplified);
+    const start = simplified[0];
+
+    if (polyline) {
+      tags.push(['polyline', polyline]);
+    }
+    if (start) {
+      tags.push(['g', encodeGeohash(start.lat, start.lon, 6)]);
+    }
+    if (bounds) {
+      tags.push([
+        'bounds',
+        bounds.minLat.toFixed(5),
+        bounds.minLon.toFixed(5),
+        bounds.maxLat.toFixed(5),
+        bounds.maxLon.toFixed(5),
+      ]);
+    }
+    tags.push(['data_points', simplified.length.toString()]);
+  } else if (workout.positions && workout.positions.length > 0 && workout.includeRouteMap === true) {
     tags.push(['data_points', workout.positions.length.toString()]);
   }
+
   if (workout.pauseCount !== undefined) {
     tags.push(['recording_pauses', workout.pauseCount.toString()]);
   }
@@ -127,7 +190,6 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
   return tags.filter((t) => PUBLIC_TAGS.has(t[0]));
 }
 
-/** The note text: the athlete's own notes when present, else a stock line. */
 function buildContent(workout: PublishableWorkout): string {
   if (workout.notes) return workout.notes;
   if (workout.metadata?.notes && workout.metadata.notes.length > 0) return workout.metadata.notes;
@@ -142,6 +204,114 @@ export function buildRun1301(
   return {
     tags: buildTags(workout, clientVersion),
     content: buildContent(workout),
+    createdAt: workout.startTime
+      ? Math.floor(new Date(workout.startTime).getTime() / 1000)
+      : Math.floor(Date.now() / 1000),
+  };
+}
+
+/**
+ * Builds a dedicated addressable Kratos Route Map Nostr event (kind 33301) with compact
+ * GeoJSON Feature(LineString) in `.content` and spatial + fitness tags.
+ * Returns null if `includeRouteMap` is not explicitly true or fewer than 2 route points exist.
+ */
+export function buildRouteMapEvent33301(
+  workout: PublishableWorkout,
+  kind1301EventId: string | null,
+  clientVersion: string
+): { kind: number; tags: string[][]; content: string; createdAt: number } | null {
+  if (workout.includeRouteMap !== true || !workout.routePoints || workout.routePoints.length < 2) {
+    return null;
+  }
+
+  const activity = getActivityConfig(workout.type);
+  const imperial = workout.unitSystem === 'imperial';
+  const simplified = simplifyRoutePoints(workout.routePoints, 6, 260);
+  const polyline = encodePolyline(simplified);
+  const bounds = computeRouteBounds(simplified);
+  const start = simplified[0];
+
+  const tags: string[][] = [
+    ['d', `route:${workout.id}`],
+    ['alt', `Kratos ${activity.label} GPS route map`],
+    ['title', `${activity.label} Route`],
+    ['exercise', activity.kind1301Exercise],
+    ['duration', formatDurationHHMMSS(workout.duration)],
+    ['client', 'Kratos', clientVersion],
+    ['t', 'kratos-route'],
+    ['t', activity.kind1301Hashtag],
+    ['polyline', polyline],
+    ['g', encodeGeohash(start.lat, start.lon, 6)],
+  ];
+
+  if (kind1301EventId) {
+    tags.push(['e', kind1301EventId, '', 'workout']);
+  }
+  if (bounds) {
+    tags.push([
+      'bounds',
+      bounds.minLat.toFixed(5),
+      bounds.minLon.toFixed(5),
+      bounds.maxLat.toFixed(5),
+      bounds.maxLon.toFixed(5),
+    ]);
+  }
+  if (workout.distance && workout.distance > 0) {
+    const km = (workout.distance / 1000).toFixed(2);
+    tags.push(
+      imperial
+        ? ['distance', (parseFloat(km) * 0.621371).toFixed(2), 'mi']
+        : ['distance', km, 'km']
+    );
+  }
+  if (workout.elevationGain && workout.elevationGain > 0) {
+    tags.push(['elevation_gain', ...imperialHeight(workout.elevationGain, imperial)]);
+  }
+  if (workout.elevationLoss && workout.elevationLoss > 0) {
+    tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
+  }
+  if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
+    tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
+  }
+  if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
+    tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+  }
+  if (workout.terrain) {
+    tags.push(['terrain', workout.terrain]);
+  }
+  if (workout.calories && workout.calories > 0) {
+    tags.push(['calories', Math.round(workout.calories).toString()]);
+  }
+
+  // Standard RFC 7946 GeoJSON Feature(LineString) with [lon, lat, alt?] coordinates
+  const geoJson = {
+    type: 'Feature',
+    properties: {
+      schema: 'kratos.route.v1',
+      exercise: activity.kind1301Exercise,
+      distance_m: Math.round(workout.distance || 0),
+      duration_s: Math.round(workout.duration || 0),
+      elevation_gain_m: Math.round(workout.elevationGain || 0),
+      elevation_loss_m: Math.round(workout.elevationLoss || 0),
+      altitude_min_m: workout.altitudeMin,
+      altitude_max_m: workout.altitudeMax,
+      terrain: workout.terrain ?? 'flat',
+      calories: Math.round(workout.calories || 0),
+    },
+    geometry: {
+      type: 'LineString',
+      coordinates: simplified.map((p) =>
+        p.alt !== undefined
+          ? [Number(p.lon.toFixed(5)), Number(p.lat.toFixed(5)), Math.round(p.alt)]
+          : [Number(p.lon.toFixed(5)), Number(p.lat.toFixed(5))]
+      ),
+    },
+  };
+
+  return {
+    kind: KRATOS_ROUTE_MAP_KIND,
+    tags,
+    content: JSON.stringify(geoJson),
     createdAt: workout.startTime
       ? Math.floor(new Date(workout.startTime).getTime() / 1000)
       : Math.floor(Date.now() / 1000),

@@ -1,9 +1,14 @@
 /**
- * RunningTrackerScreen - Kratos Multi-Sport AOSP GPS Tracker
- * - 10 movement disciplines with race presets
- * - Prominent Forged Reactor Hero Start Button
- * - High-contrast outdoor HUD with live elevation D+/D- & speed/pace
- * - Two-way SpellboundOS watch control listener (Pause/Resume/Lap/Stop/Note)
+ * RunningTrackerScreen - Kratos Multi-Sport AOSP GPS Tracker + Live 2D Route Map
+ *
+ * UX Flow:
+ * 1. Idle: Roadstr-style cold-start GNSS warm-up locks satellites immediately and displays
+ *    live GPS readiness (`Acquiring GNSS` -> `GPS Locked ±Xm`) + optional 2D map preview.
+ * 2. Active: Live pure-2D road/trail map with directional arrow cursor, glowing violet
+ *    route polyline, live distance/time/pace/speed/elevation HUD, and two-way SpellboundOS
+ *    watch controls (`Pause/Resume/Lap/Stop/Note`).
+ * 3. Summary: Full recorded route encrypted locally via AndroidKeyStore AES-256-GCM,
+ *    rendered with 2D map, elevation profile, altitude, terrain, calories & privacy toggle.
  */
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -47,7 +52,17 @@ import {
 } from '../../components/activity/SecondaryMetricRow';
 import { SplitsBar } from '../../components/activity/SplitsBar';
 import { CountdownOverlay } from '../../components/activity/CountdownOverlay';
+import { Kratos2DMap, type CursorPosition } from '../../components/map/Kratos2DMap';
 import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
+import {
+  aospLocationService,
+  type GpsWarmupSnapshot,
+} from '../../services/native/AospLocationService';
+import {
+  inferTerrain,
+  type RoutePoint,
+  type TerrainType,
+} from '../../utils/routeGeometry';
 
 const MIN_WORKOUT_DISTANCE_METERS = 10;
 const SELECTED_ACTIVITY_KEY = '@kratos:selected_activity';
@@ -65,6 +80,16 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   const [isTracking, setIsTracking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [watchNote, setWatchNote] = useState<string | null>(null);
+  const [showIdleMapPreview, setShowIdleMapPreview] = useState(false);
+  const [gpsWarmup, setGpsWarmup] = useState<GpsWarmupSnapshot>({
+    phase: 'acquiring',
+    cached: false,
+    satellitesInView: 0,
+    satellitesUsed: 0,
+    location: null,
+  });
+  const [liveRoute, setLiveRoute] = useState<RoutePoint[]>([]);
+  const [liveCursor, setLiveCursor] = useState<CursorPosition | null>(null);
   const [summaryModalVisible, setSummaryModalVisible] = useState(false);
   const { countdown, start: startCountdown } = useStartCountdown(() =>
     proceedWithTracking()
@@ -76,6 +101,12 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     calories: number;
     elevation?: number;
     elevationLoss?: number;
+    altitudeMin?: number;
+    altitudeMax?: number;
+    altitudeAvg?: number;
+    elevationProfile?: number[];
+    terrain?: TerrainType;
+    routePoints?: RoutePoint[];
     pace?: number;
     speed?: number;
     maxSpeed?: number;
@@ -117,6 +148,50 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  // Roadstr-style cold-start GNSS warm-up while idle so GPS locks before the user presses Start
+  useEffect(() => {
+    if (isTracking) return;
+    const unsub = aospLocationService.subscribeWarmup((snap) => {
+      setGpsWarmup(snap);
+      if (snap.location) {
+        setLiveCursor({
+          lat: snap.location.coords.latitude,
+          lon: snap.location.coords.longitude,
+          heading: snap.location.coords.heading,
+          accuracy: snap.location.coords.accuracy,
+        });
+      }
+    });
+    aospLocationService.startWarmup().catch(() => {});
+    return () => {
+      unsub();
+      if (!isTrackingRef.current) {
+        aospLocationService.stopWarmup().catch(() => {});
+      }
+    };
+  }, [isTracking]);
+
+  // Keep live 2D route & cursor synced smoothly every second during active tracking
+  useEffect(() => {
+    if (!isTracking) return;
+    const syncMap = () => {
+      const route = simpleRunTracker.getRecordedRoute();
+      setLiveRoute(route.length > 0 ? [...route] : []);
+      const cur = simpleRunTracker.getCurrentCursor();
+      if (cur) {
+        setLiveCursor({
+          lat: cur.lat,
+          lon: cur.lon,
+          heading: cur.heading,
+          accuracy: cur.accuracy,
+        });
+      }
+    };
+    syncMap();
+    const timer = setInterval(syncMap, 1200);
+    return () => clearInterval(timer);
+  }, [isTracking]);
 
   const handleSelectActivity = (activity: MovementActivityType) => {
     setSelectedActivity(activity);
@@ -230,6 +305,9 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       const activityConfig = getActivityConfig(selectedActivity);
       const preset = activityConfig.presets?.find((p) => p.id === selectedPresetId);
       setWatchNote(null);
+      setLiveRoute([]);
+      // Hand off smoothly from warmup to foreground service (5s grace keeps GNSS hot!)
+      aospLocationService.stopWarmup().catch(() => {});
       await simpleRunTracker.startTracking(selectedActivity, preset?.meters);
       initializeTracking();
     } catch (error) {
@@ -316,11 +394,12 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       const session = await simpleRunTracker.stopTracking();
       setIsTracking(false);
       setIsPaused(false);
+      setLiveRoute([]);
 
       if (
         session &&
-        session.distance !== undefined &&
-        session.distance > MIN_WORKOUT_DISTANCE_METERS
+        ((session.distance !== undefined && session.distance > MIN_WORKOUT_DISTANCE_METERS) ||
+          (session.routePoints && session.routePoints.length >= 2))
       ) {
         showWorkoutSummary(session as RunSession);
       } else {
@@ -348,6 +427,8 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       session.distance,
       session.duration
     );
+    const terrain =
+      session.terrain ?? inferTerrain(activityType, session.distance, session.elevationGain || 0);
 
     const summary = {
       type: activityType,
@@ -356,6 +437,12 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       calories,
       elevation: session.elevationGain || 0,
       elevationLoss: session.elevationLoss || 0,
+      altitudeMin: session.altitudeMin,
+      altitudeMax: session.altitudeMax,
+      altitudeAvg: session.altitudeAvg,
+      elevationProfile: session.elevationProfile,
+      terrain,
+      routePoints: session.routePoints,
       pace,
       speed: session.avgSpeedKmh,
       maxSpeed: session.maxSpeedKmh,
@@ -363,17 +450,17 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     };
 
     try {
-      const startPosition = session.gpsPoints?.[0];
+      const startPosition = session.routePoints?.[0];
       const result = await LocalWorkoutStorageService.saveGPSWorkout({
         ...summary,
         notes: watchNote || undefined,
         raceDistance: selectedPresetId || undefined,
-        startLatitude: startPosition?.latitude,
-        startLongitude: startPosition?.longitude,
+        startLatitude: startPosition?.lat,
+        startLongitude: startPosition?.lon,
       });
       setWorkoutData({ ...summary, localWorkoutId: result.workoutId });
     } catch (error) {
-      console.error('❌ Failed to save workout locally:', error);
+      console.error('❌ Failed to save encrypted workout locally:', error);
       setWorkoutData(summary);
     }
     setSummaryModalVisible(true);
@@ -448,10 +535,38 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
   const distanceValue = distanceParts[0] || '0.00';
   const distanceUnit = distanceParts[1] || 'km';
 
+  // GPS Warmup badge presentation
+  const gpsDotColor =
+    gpsWarmup.phase === 'locked'
+      ? theme.colors.success
+      : gpsWarmup.phase === 'disabled'
+      ? theme.colors.error
+      : theme.colors.gold;
+
+  const accuracyText =
+    gpsWarmup.location?.coords.accuracy != null
+      ? `±${Math.round(gpsWarmup.location.coords.accuracy)}m`
+      : '';
+  const satText =
+    gpsWarmup.satellitesUsed > 0
+      ? ` • ${gpsWarmup.satellitesUsed} sats`
+      : gpsWarmup.satellitesInView > 0
+      ? ` • ${gpsWarmup.satellitesInView} in view`
+      : '';
+
+  const gpsBadgeLabel =
+    gpsWarmup.phase === 'locked'
+      ? `GPS Locked ${accuracyText}${satText}`.trim()
+      : gpsWarmup.phase === 'cached'
+      ? `Warming GNSS${satText}`
+      : gpsWarmup.phase === 'disabled'
+      ? 'GPS Off'
+      : `Acquiring GNSS${satText}`;
+
   return (
     <View style={styles.container}>
       <View style={styles.contentContainer}>
-        {/* IDLE STATE — Sport selector, optional targets, and centerpiece Hero Start Button */}
+        {/* IDLE STATE — Sport selector, targets, centerpiece Hero Start Button & live GNSS lock status */}
         {!isTracking && !countdown && (
           <View style={styles.idleLayout}>
             <View style={styles.sportSelectorWrapper}>
@@ -545,6 +660,20 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
               )}
             </View>
 
+            {/* Optional 2D GPS Lock Preview Map when toggled by user */}
+            {showIdleMapPreview && (
+              <View style={styles.previewMapWrap}>
+                <Kratos2DMap
+                  mode="preview"
+                  points={[]}
+                  cursor={liveCursor}
+                  height={160}
+                  accentColor={activeConfig.accentColor}
+                  showZoomControls={false}
+                />
+              </View>
+            )}
+
             {/* Centerpiece Forged Hero Start Button */}
             <View style={styles.idleCenteredContainer}>
               <HoldToStartButton
@@ -552,26 +681,41 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
                 onHoldComplete={handleHoldComplete}
                 disabled={false}
                 holdDuration={1500}
-                size="large"
+                size={showIdleMapPreview ? 'default' : 'large'}
                 accentColor={activeConfig.accentColor}
                 iconName={activeConfig.icon}
               />
 
               <View style={styles.statusStrip}>
-                <View style={styles.statusPill}>
-                  <View style={styles.gpsDot} />
-                  <Text style={styles.statusPillText}>AOSP GPS</Text>
-                </View>
-                <View style={styles.statusPill}>
-                  <Ionicons name="watch-outline" size={12} color={theme.colors.violetBright} />
-                  <Text style={styles.statusPillText}>SpellboundOS Link</Text>
-                </View>
+                <TouchableOpacity
+                  style={styles.statusPill}
+                  onPress={() => aospLocationService.startWarmup().catch(() => {})}
+                  activeOpacity={0.75}
+                >
+                  <View style={[styles.gpsDot, { backgroundColor: gpsDotColor }]} />
+                  <Text style={styles.statusPillText}>{gpsBadgeLabel}</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.statusPill, showIdleMapPreview && styles.statusPillActive]}
+                  onPress={() => setShowIdleMapPreview((v) => !v)}
+                  activeOpacity={0.75}
+                >
+                  <Ionicons
+                    name={showIdleMapPreview ? 'map' : 'map-outline'}
+                    size={12}
+                    color={theme.colors.violetBright}
+                  />
+                  <Text style={styles.statusPillText}>
+                    {showIdleMapPreview ? 'Hide Map' : '2D Map'}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
           </View>
         )}
 
-        {/* ACTIVE TRACKING HUD */}
+        {/* ACTIVE TRACKING HUD + LIVE 2D ROAD/TRAIL MAP */}
         {isTracking && (
           <ScrollView
             style={styles.scrollableContent}
@@ -593,6 +737,19 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
                   {activeConfig.label.toUpperCase()}
                 </Text>
               </View>
+            </View>
+
+            {/* Live Pure-2D Map with Roadstr Directional Cursor & Recorded Violet Route */}
+            <View style={styles.liveMapWrap}>
+              <Kratos2DMap
+                mode="live"
+                points={liveRoute}
+                cursor={liveCursor}
+                height={210}
+                accentColor={activeConfig.accentColor}
+                distanceLabel={metrics.distance}
+                showZoomControls={true}
+              />
             </View>
 
             {watchNote && (
@@ -739,15 +896,20 @@ const styles = StyleSheet.create({
     color: theme.colors.textBright,
     fontWeight: '700',
   },
+  previewMapWrap: {
+    marginTop: 12,
+  },
   idleCenteredContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 14,
+    paddingVertical: 12,
   },
   statusStrip: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: 14,
   },
@@ -755,12 +917,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: theme.colors.card,
     borderWidth: 1,
     borderColor: theme.colors.border,
+  },
+  statusPillActive: {
+    borderColor: theme.colors.violetCore,
+    backgroundColor: theme.colors.violetMuted,
   },
   gpsDot: {
     width: 7,
@@ -770,7 +936,7 @@ const styles = StyleSheet.create({
   },
   statusPillText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
     color: theme.colors.textSecondary,
     letterSpacing: 0.3,
   },
@@ -779,7 +945,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    marginTop: 12,
+    marginTop: 8,
+    marginBottom: 10,
+  },
+  liveMapWrap: {
+    paddingHorizontal: 14,
     marginBottom: 4,
   },
   livePill: {
@@ -847,7 +1017,7 @@ const styles = StyleSheet.create({
     maxWidth: 260,
   },
   trackingScrollContent: {
-    paddingTop: 8,
+    paddingTop: 4,
     paddingBottom: 170,
   },
 });

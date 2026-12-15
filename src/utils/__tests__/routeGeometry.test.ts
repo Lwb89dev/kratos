@@ -1,0 +1,156 @@
+import {
+  computeAltitudeStats,
+  computeFitViewport,
+  decodePolyline,
+  encodeGeohash,
+  encodePolyline,
+  inferTerrain,
+  simplifyRoutePoints,
+  vincentyMeters,
+  type RoutePoint,
+} from '../routeGeometry';
+import {
+  buildRouteMapEvent33301,
+  buildRun1301,
+  KRATOS_ROUTE_MAP_KIND,
+  type PublishableWorkout,
+} from '../../services/nostr/run1301';
+
+const SAMPLE_ROUTE: RoutePoint[] = [
+  { lat: 45.4642, lon: 9.19, alt: 120, ts: 1700000000000 },
+  { lat: 45.4652, lon: 9.1912, alt: 132, ts: 1700000030000 },
+  { lat: 45.4665, lon: 9.193, alt: 148, ts: 1700000060000 },
+  { lat: 45.468, lon: 9.1945, alt: 141, ts: 1700000090000 },
+];
+
+describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
+  test('vincentyMeters computes accurate WGS-84 distance', () => {
+    // ~1 degree latitude near Milan is ~111.13 km
+    const d = vincentyMeters(45.0, 9.0, 46.0, 9.0);
+    expect(d).toBeGreaterThan(111_000);
+    expect(d).toBeLessThan(111_300);
+    expect(vincentyMeters(45.4642, 9.19, 45.4642, 9.19)).toBe(0);
+  });
+
+  test('polyline encode/decode round-trip preserves coordinates within ~1m', () => {
+    const encoded = encodePolyline(SAMPLE_ROUTE);
+    const decoded = decodePolyline(encoded);
+    expect(decoded).toHaveLength(SAMPLE_ROUTE.length);
+    for (let i = 0; i < SAMPLE_ROUTE.length; i++) {
+      expect(decoded[i].lat).toBeCloseTo(SAMPLE_ROUTE[i].lat, 4);
+      expect(decoded[i].lon).toBeCloseTo(SAMPLE_ROUTE[i].lon, 4);
+    }
+  });
+
+  test('encodeGeohash and computeFitViewport produce valid spatial outputs', () => {
+    const hash = encodeGeohash(45.4642, 9.19, 6);
+    expect(hash).toHaveLength(6);
+    expect(hash.startsWith('u0nd')).toBe(true);
+
+    const vp = computeFitViewport(SAMPLE_ROUTE, 320, 200);
+    expect(vp.zoom).toBeGreaterThanOrEqual(4);
+    expect(vp.zoom).toBeLessThanOrEqual(17);
+    expect(vp.centerLat).toBeGreaterThan(45.46);
+    expect(vp.centerLon).toBeGreaterThan(9.18);
+  });
+
+  test('simplifyRoutePoints preserves start and end while reducing collinear points', () => {
+    const straight: RoutePoint[] = Array.from({ length: 20 }, (_, i) => ({
+      lat: 45.0 + i * 0.0005,
+      lon: 9.0,
+      ts: 1700000000000 + i * 1000,
+    }));
+    const simplified = simplifyRoutePoints(straight, 5);
+    expect(simplified.length).toBe(2);
+    expect(simplified[0].lat).toBe(straight[0].lat);
+    expect(simplified[1].lat).toBe(straight[straight.length - 1].lat);
+  });
+
+  test('altitude stats and terrain inference classify routes accurately', () => {
+    const stats = computeAltitudeStats(SAMPLE_ROUTE);
+    expect(stats.minM).toBe(120);
+    expect(stats.maxM).toBe(148);
+    expect(stats.profile.length).toBe(4);
+
+    expect(inferTerrain('running', 10000, 30)).toBe('flat');
+    expect(inferTerrain('running', 10000, 150)).toBe('rolling');
+    expect(inferTerrain('running', 10000, 300)).toBe('hilly');
+    expect(inferTerrain('running', 10000, 600)).toBe('mountain');
+    expect(inferTerrain('trail_running', 10000, 200)).toBe('trail');
+  });
+
+  test('includeRouteMap=true emits polyline/geohash on 1301 and builds kind 33301 GeoJSON map', () => {
+    const workout: PublishableWorkout = {
+      id: 'kratos_run_42',
+      userId: 'npub1test',
+      type: 'trail_running',
+      startTime: '2026-12-15T10:00:00Z',
+      endTime: '2026-12-15T10:45:00Z',
+      duration: 2700,
+      distance: 8500,
+      calories: 640,
+      source: 'gps_tracker',
+      syncedAt: '2026-12-15T10:45:00Z',
+      elevationGain: 420,
+      elevationLoss: 410,
+      altitudeMin: 120,
+      altitudeMax: 540,
+      terrain: 'mountain',
+      routePoints: SAMPLE_ROUTE,
+      includeRouteMap: true,
+    };
+
+    const note1301 = buildRun1301(workout, '2.0.0');
+    const tagMap = new Map(note1301.tags.map((t) => [t[0], t.slice(1)]));
+    expect(tagMap.get('polyline')?.[0]).toBeTruthy();
+    expect(tagMap.get('g')?.[0]).toHaveLength(6);
+    expect(tagMap.get('bounds')).toHaveLength(4);
+    expect(tagMap.get('terrain')).toEqual(['mountain']);
+    expect(tagMap.get('altitude_min')).toEqual(['120', 'm']);
+    expect(tagMap.get('altitude_max')).toEqual(['540', 'm']);
+
+    const mapEvent = buildRouteMapEvent33301(workout, 'evt1301id', '2.0.0');
+    expect(mapEvent).not.toBeNull();
+    expect(mapEvent!.kind).toBe(KRATOS_ROUTE_MAP_KIND);
+    const geo = JSON.parse(mapEvent!.content);
+    expect(geo.type).toBe('Feature');
+    expect(geo.geometry.type).toBe('LineString');
+    expect(geo.geometry.coordinates.length).toBeGreaterThanOrEqual(2);
+    expect(geo.properties.terrain).toBe('mountain');
+    expect(geo.properties.calories).toBe(640);
+  });
+
+  test('includeRouteMap=false strips ALL coordinates and skips kind 33301 completely', () => {
+    const workout: PublishableWorkout = {
+      id: 'kratos_run_private',
+      userId: 'npub1test',
+      type: 'running',
+      startTime: '2026-12-15T10:00:00Z',
+      endTime: '2026-12-15T10:30:00Z',
+      duration: 1800,
+      distance: 5200,
+      calories: 390,
+      source: 'gps_tracker',
+      syncedAt: '2026-12-15T10:30:00Z',
+      elevationGain: 45,
+      elevationLoss: 42,
+      altitudeMin: 110,
+      altitudeMax: 155,
+      terrain: 'rolling',
+      routePoints: SAMPLE_ROUTE,
+      includeRouteMap: false,
+    };
+
+    const note1301 = buildRun1301(workout, '2.0.0');
+    const tagNames = new Set(note1301.tags.map((t) => t[0]));
+    expect(tagNames.has('distance')).toBe(true);
+    expect(tagNames.has('terrain')).toBe(true);
+    expect(tagNames.has('calories')).toBe(true);
+    expect(tagNames.has('polyline')).toBe(false);
+    expect(tagNames.has('g')).toBe(false);
+    expect(tagNames.has('bounds')).toBe(false);
+
+    const mapEvent = buildRouteMapEvent33301(workout, 'evt1301id', '2.0.0');
+    expect(mapEvent).toBeNull();
+  });
+});

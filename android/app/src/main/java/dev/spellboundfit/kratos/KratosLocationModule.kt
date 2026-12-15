@@ -1,16 +1,21 @@
 package dev.spellboundfit.kratos
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -20,11 +25,19 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * React Native bridge for 100% AOSP GPS tracking (replaces `expo-location` & `expo-task-manager`).
- * Uses only [android.location.LocationManager] and [KratosLocationForegroundService].
+ * React Native bridge for 100% AOSP GPS tracking + Roadstr-style cold-start GNSS warm-up.
+ *
+ * Cold-start optimizations:
+ * - `startWarmup()`: starts a foreground-only AOSP GNSS listener as soon as the tracker screen
+ *   appears, immediately priming PSDS/XTRA orbits & NTP time, seeding the map from the best
+ *   cached multi-provider fix (`isBetterCachedFix`), probing `getCurrentLocation()` in parallel,
+ *   and streaming live satellite count (`GnssStatus.Callback`) + fix quality (`KratosGpsWarmup`).
+ * - `stopWarmup()`: keeps the GNSS chip warm for a 5-second grace period (matching Roadstr's
+ *   `STOP_GRACE_MILLIS`) so tab switches or screen transitions never force a cold re-lock.
  */
 class KratosLocationModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
@@ -32,9 +45,26 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
   companion object {
     const val MODULE_NAME = "KratosLocation"
     const val EVENT_LOCATION_UPDATE = "KratosLocationUpdate"
+    const val EVENT_GPS_WARMUP = "KratosGpsWarmup"
+    private const val TWO_MINUTES_MS = 2 * 60 * 1000L
+    private const val STOP_GRACE_MS = 5_000L
+    private const val MAX_INITIAL_FIX_AGE_NANOS = 10_000_000_000L
   }
 
   private var listenerCount = 0
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val mainExecutor = Executor { runnable -> mainHandler.post(runnable) }
+
+  // Warmup state
+  private var warmupActive = false
+  private var warmupListener: LocationListener? = null
+  private var warmupInitialSignal: CancellationSignal? = null
+  private var gnssStatusCallback: GnssStatus.Callback? = null
+  private var pendingStopRunnable: Runnable? = null
+  @Volatile private var satellitesInView = 0
+  @Volatile private var satellitesUsed = 0
+  @Volatile private var latestWarmupFix: Location? = null
+  @Volatile private var latestWarmupCached = true
 
   override fun getName(): String = MODULE_NAME
 
@@ -45,6 +75,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
 
   override fun invalidate() {
     KratosLocationBus.listener = null
+    mainHandler.post { stopWarmupImmediate() }
     super.invalidate()
   }
 
@@ -55,7 +86,27 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
         .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
         .emit(EVENT_LOCATION_UPDATE, locationToMap(location))
     } catch (_: Throwable) {
-      // JS bridge temporarily unavailable; bus will buffer next points
+    }
+  }
+
+  private fun emitWarmupSnapshot(phase: String, fix: Location?, cached: Boolean) {
+    if (!reactContext.hasActiveReactInstance()) return
+    try {
+      val map = Arguments.createMap().apply {
+        putString("phase", phase) // "disabled" | "acquiring" | "cached" | "locked"
+        putBoolean("cached", cached)
+        putInt("satellitesInView", satellitesInView)
+        putInt("satellitesUsed", satellitesUsed)
+        if (fix != null) {
+          putMap("location", locationToMap(fix))
+        } else {
+          putNull("location")
+        }
+      }
+      reactContext
+        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit(EVENT_GPS_WARMUP, map)
+    } catch (_: Throwable) {
     }
   }
 
@@ -102,6 +153,45 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     return fine || coarse
   }
 
+  /** Roadstr's NativeLocationPolicy.isBetterCachedFix rule across all enabled providers. */
+  private fun isBetterCachedFix(candidate: Location, best: Location?): Boolean {
+    if (best == null) return true
+    val timeDelta = candidate.time - best.time
+    if (timeDelta > TWO_MINUTES_MS) return true
+    if (timeDelta < -TWO_MINUTES_MS) return false
+    val isNewer = timeDelta > 0
+    val candAcc = if (candidate.hasAccuracy()) candidate.accuracy else 9999f
+    val bestAcc = if (best.hasAccuracy()) best.accuracy else 9999f
+    val accuracyDelta = (candAcc - bestAcc).toInt()
+    val isLessAccurate = accuracyDelta > 0
+    val isSignificantlyLessAccurate = accuracyDelta > 200
+    val sameProvider = candidate.provider != null && candidate.provider == best.provider
+    if (accuracyDelta < 0) return true
+    if (isNewer && !isLessAccurate) return true
+    return isNewer && !isSignificantlyLessAccurate && sameProvider
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun bestCachedLocation(lm: LocationManager): Location? {
+    val providers = try {
+      lm.getProviders(true)
+    } catch (_: SecurityException) {
+      return null
+    }
+    var best: Location? = null
+    for (provider in providers) {
+      val candidate = try {
+        lm.getLastKnownLocation(provider)
+      } catch (_: SecurityException) {
+        null
+      } catch (_: IllegalArgumentException) {
+        null
+      } ?: continue
+      if (isBetterCachedFix(candidate, best)) best = candidate
+    }
+    return best
+  }
+
   @ReactMethod
   fun addListener(eventName: String) {
     listenerCount += 1
@@ -110,6 +200,175 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun removeListeners(count: Int) {
     listenerCount = (listenerCount - count).coerceAtLeast(0)
+  }
+
+  @ReactMethod
+  fun startWarmup(promise: Promise) {
+    if (!hasLocationPermission()) {
+      promise.resolve(false)
+      return
+    }
+    val lm = getLocationManager()
+    if (lm == null || !lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+      emitWarmupSnapshot("disabled", null, false)
+      promise.resolve(false)
+      return
+    }
+
+    mainHandler.post {
+      pendingStopRunnable?.let { mainHandler.removeCallbacks(it) }
+      pendingStopRunnable = null
+
+      KratosGnssAssistance.prime(lm)
+
+      if (warmupActive) {
+        val phase = when {
+          latestWarmupFix != null && !latestWarmupCached -> "locked"
+          latestWarmupFix != null -> "cached"
+          else -> "acquiring"
+        }
+        emitWarmupSnapshot(phase, latestWarmupFix, latestWarmupCached)
+        return@post
+      }
+
+      // Immediately seed UI/map with the best multi-provider cached fix
+      val cached = bestCachedLocation(lm)
+      if (cached != null) {
+        latestWarmupFix = cached
+        latestWarmupCached = true
+        emitWarmupSnapshot("cached", cached, true)
+      } else {
+        emitWarmupSnapshot("acquiring", null, false)
+      }
+
+      startWarmupListenersLocked(lm)
+    }
+    promise.resolve(true)
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startWarmupListenersLocked(lm: LocationManager) {
+    val listener = object : LocationListener {
+      override fun onLocationChanged(location: Location) {
+        KratosGnssAssistance.liveFixSeen.set(true)
+        cancelWarmupInitialSignal()
+        latestWarmupFix = location
+        latestWarmupCached = false
+        emitWarmupSnapshot("locked", location, false)
+      }
+
+      @Deprecated("Deprecated in API 29")
+      override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+      override fun onProviderEnabled(provider: String) {}
+      override fun onProviderDisabled(provider: String) {
+        emitWarmupSnapshot("disabled", null, false)
+      }
+    }
+
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val request = LocationRequest.Builder(1000L)
+          .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+          .setMinUpdateIntervalMillis(0L)
+          .setMaxUpdateDelayMillis(0L)
+          .setMinUpdateDistanceMeters(0f)
+          .build()
+        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, request, mainExecutor, listener)
+      } else {
+        lm.requestLocationUpdates(
+          LocationManager.GPS_PROVIDER,
+          1000L,
+          0f,
+          listener,
+          Looper.getMainLooper(),
+        )
+      }
+      warmupListener = listener
+      warmupActive = true
+
+      // Parallel fresh-fix probe on API 30+ (Roadstr cold-start acceleration)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val signal = CancellationSignal()
+        warmupInitialSignal = signal
+        runCatching {
+          lm.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, mainExecutor) { loc ->
+            if (warmupInitialSignal !== signal || !warmupActive) return@getCurrentLocation
+            warmupInitialSignal = null
+            if (loc == null) return@getCurrentLocation
+            val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
+            if (ageNanos in 0L..MAX_INITIAL_FIX_AGE_NANOS) {
+              KratosGnssAssistance.liveFixSeen.set(true)
+              latestWarmupFix = loc
+              latestWarmupCached = false
+              emitWarmupSnapshot("locked", loc, false)
+            }
+          }
+        }
+      }
+
+      // Live satellite telemetry (API 24+) so user sees GNSS lock progress clearly
+      val statusCb = object : GnssStatus.Callback() {
+        override fun onSatelliteStatusChanged(status: GnssStatus) {
+          var used = 0
+          val total = status.satelliteCount
+          for (i in 0 until total) {
+            if (status.usedInFix(i)) used++
+          }
+          satellitesInView = total
+          satellitesUsed = used
+          val phase = when {
+            latestWarmupFix != null && !latestWarmupCached -> "locked"
+            latestWarmupFix != null -> "cached"
+            else -> "acquiring"
+          }
+          emitWarmupSnapshot(phase, latestWarmupFix, latestWarmupCached)
+        }
+      }
+      runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          lm.registerGnssStatusCallback(mainExecutor, statusCb)
+        } else {
+          @Suppress("DEPRECATION")
+          lm.registerGnssStatusCallback(statusCb, mainHandler)
+        }
+        gnssStatusCallback = statusCb
+      }
+    } catch (_: Exception) {
+      warmupActive = false
+    }
+  }
+
+  private fun cancelWarmupInitialSignal() {
+    val signal = warmupInitialSignal ?: return
+    warmupInitialSignal = null
+    runCatching { signal.cancel() }
+  }
+
+  @ReactMethod
+  fun stopWarmup(promise: Promise) {
+    mainHandler.post {
+      pendingStopRunnable?.let { mainHandler.removeCallbacks(it) }
+      val runnable = Runnable { stopWarmupImmediate() }
+      pendingStopRunnable = runnable
+      mainHandler.postDelayed(runnable, STOP_GRACE_MS)
+    }
+    promise.resolve(true)
+  }
+
+  private fun stopWarmupImmediate() {
+    pendingStopRunnable?.let { mainHandler.removeCallbacks(it) }
+    pendingStopRunnable = null
+    cancelWarmupInitialSignal()
+    val lm = getLocationManager()
+    warmupListener?.let { listener ->
+      runCatching { lm?.removeUpdates(listener) }
+    }
+    warmupListener = null
+    gnssStatusCallback?.let { cb ->
+      runCatching { lm?.unregisterGnssStatusCallback(cb) }
+    }
+    gnssStatusCallback = null
+    warmupActive = false
   }
 
   @ReactMethod
@@ -169,12 +428,12 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
       val timeIntervalMs = if (options != null && options.hasKey("timeInterval")) {
         options.getDouble("timeInterval").toLong()
       } else {
-        2000L
+        1000L
       }
       val minDistanceM = if (options != null && options.hasKey("distanceInterval")) {
         options.getDouble("distanceInterval").toFloat()
       } else {
-        2.0f
+        0f
       }
       val title = if (options != null && options.hasKey("notificationTitle")) {
         options.getString("notificationTitle")
@@ -263,16 +522,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(null)
         return
       }
-      var best: Location? = null
-      for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-        try {
-          val candidate = lm.getLastKnownLocation(provider)
-          if (candidate != null && (best == null || candidate.time > best.time)) {
-            best = candidate
-          }
-        } catch (_: SecurityException) {
-        }
-      }
+      val best = bestCachedLocation(lm)
       if (best != null) {
         promise.resolve(locationToMap(best))
       } else {
@@ -294,6 +544,8 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
       promise.reject("E_NO_LOCATION_MANAGER", "LocationManager unavailable")
       return
     }
+    KratosGnssAssistance.prime(lm)
+
     val provider = when {
       lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
       lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
@@ -304,7 +556,6 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     }
 
     val settled = AtomicBoolean(false)
-    val mainHandler = Handler(Looper.getMainLooper())
 
     val singleListener = object : LocationListener {
       override fun onLocationChanged(location: Location) {
@@ -341,12 +592,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
           lm.removeUpdates(singleListener)
         } catch (_: SecurityException) {
         }
-        // Fallback to last known location if fresh fix timed out
-        val fallback = try {
-          lm.getLastKnownLocation(provider)
-        } catch (_: SecurityException) {
-          null
-        }
+        val fallback = bestCachedLocation(lm)
         if (fallback != null) {
           promise.resolve(locationToMap(fallback))
         } else {

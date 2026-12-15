@@ -8,6 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { WorkoutType } from '../../types/workout';
 import type { Split } from '../activity/SplitTrackingService';
 import { isDuplicateWorkout, type DedupCandidate } from '../../utils/workoutDedup';
+import { encryptedVaultService } from '../native/EncryptedVaultService';
+import type { RoutePoint, TerrainType } from '../../utils/routeGeometry';
 
 /**
  * Result returned from saveGPSWorkout
@@ -50,6 +52,13 @@ export interface LocalWorkout {
   // GPS-specific fields
   elevation?: number; // meters (D+ gain)
   elevationLoss?: number; // meters (D- loss)
+  altitudeMin?: number; // meters ASL
+  altitudeMax?: number; // meters ASL
+  altitudeAvg?: number; // meters ASL
+  elevationProfile?: number[]; // downsampled altitude sparkline
+  terrain?: TerrainType; // flat | rolling | hilly | mountain | trail | paved
+  routePoints?: RoutePoint[]; // full recorded GPS track (encrypted at rest via AndroidKeyStore AES-256-GCM)
+  routeNostrEventId?: string; // optional kind 33301 map event id when user opts in to publish route
   pace?: number; // minutes per km
   speed?: number; // avg km/h
   maxSpeed?: number; // max km/h
@@ -135,7 +144,8 @@ export interface LocalWorkout {
 }
 
 const STORAGE_KEYS = {
-  LOCAL_WORKOUTS: 'local_workouts',
+  LOCAL_WORKOUTS: 'local_workouts', // Legacy plaintext key (auto-migrated & wiped)
+  ENCRYPTED_WORKOUTS_VAULT: 'kratos_local_workouts_v2',
   WORKOUT_ID_COUNTER: 'local_workout_id_counter',
 };
 
@@ -172,10 +182,12 @@ export class LocalWorkoutStorageService {
           '(backed up). Aborting to avoid overwriting recoverable history.'
       );
     }
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.LOCAL_WORKOUTS,
-      JSON.stringify(workouts)
+    await encryptedVaultService.writeJson(
+      STORAGE_KEYS.ENCRYPTED_WORKOUTS_VAULT,
+      workouts
     );
+    // Ensure no legacy plaintext copy lingers in AsyncStorage
+    AsyncStorage.removeItem(STORAGE_KEYS.LOCAL_WORKOUTS).catch(() => {});
   }
 
   static getInstance(): LocalWorkoutStorageService {
@@ -265,6 +277,12 @@ export class LocalWorkoutStorageService {
     calories: number;
     elevation?: number; // meters (D+)
     elevationLoss?: number; // meters (D-)
+    altitudeMin?: number;
+    altitudeMax?: number;
+    altitudeAvg?: number;
+    elevationProfile?: number[];
+    terrain?: TerrainType;
+    routePoints?: RoutePoint[];
     pace?: number; // minutes per km
     speed?: number; // avg km/h
     maxSpeed?: number; // max km/h
@@ -298,6 +316,12 @@ export class LocalWorkoutStorageService {
         calories: workout.calories,
         elevation: workout.elevation,
         elevationLoss: workout.elevationLoss,
+        altitudeMin: workout.altitudeMin,
+        altitudeMax: workout.altitudeMax,
+        altitudeAvg: workout.altitudeAvg,
+        elevationProfile: workout.elevationProfile,
+        terrain: workout.terrain,
+        routePoints: workout.routePoints,
         pace: workout.pace,
         speed: workout.speed,
         maxSpeed: workout.maxSpeed,
@@ -437,31 +461,50 @@ export class LocalWorkoutStorageService {
         return { workouts: [...this.workoutCache], ok: true };
       }
 
-      const data = await AsyncStorage.getItem(STORAGE_KEYS.LOCAL_WORKOUTS);
-      if (!data) {
-        this.workoutCache = [];
-        this.cacheValid = true;
-        return { workouts: [], ok: true };
-      }
+      // 1. Read from hardware-backed AES-256-GCM encrypted vault first
+      const encryptedWorkouts = await encryptedVaultService.readJson<LocalWorkout[]>(
+        STORAGE_KEYS.ENCRYPTED_WORKOUTS_VAULT
+      );
 
       let workouts: LocalWorkout[];
-      try {
-        workouts = JSON.parse(data);
-      } catch (parseError) {
-        // Corruption: returning [] here would let the next save overwrite the
-        // whole history with a near-empty array. Back the raw blob up and latch
-        // dataCorrupted so persistWorkouts() refuses to write until resolved.
-        this.dataCorrupted = true;
-        const backupKey = `local_workouts_corrupt_${Date.now()}`;
+      if (encryptedWorkouts !== null) {
+        if (!Array.isArray(encryptedWorkouts)) {
+          this.dataCorrupted = true;
+          return { workouts: [], ok: false };
+        }
+        workouts = encryptedWorkouts;
+      } else {
+        // 2. Transparent one-time migration from legacy plaintext AsyncStorage
+        const legacyData = await AsyncStorage.getItem(STORAGE_KEYS.LOCAL_WORKOUTS);
+        if (!legacyData) {
+          this.workoutCache = [];
+          this.cacheValid = true;
+          return { workouts: [], ok: true };
+        }
+
         try {
-          await AsyncStorage.setItem(backupKey, data);
-        } catch {}
-        console.error(
-          `❌ local_workouts is corrupted; backed up to ${backupKey}. ` +
-            'Writes are now blocked to prevent data loss.',
-          parseError
-        );
-        return { workouts: [], ok: false };
+          workouts = JSON.parse(legacyData);
+          if (!Array.isArray(workouts)) {
+            throw new Error('Legacy workout payload is not an array');
+          }
+          await encryptedVaultService.writeJson(
+            STORAGE_KEYS.ENCRYPTED_WORKOUTS_VAULT,
+            workouts
+          );
+          await AsyncStorage.removeItem(STORAGE_KEYS.LOCAL_WORKOUTS);
+        } catch (parseError) {
+          this.dataCorrupted = true;
+          const backupKey = `local_workouts_corrupt_${Date.now()}`;
+          try {
+            await AsyncStorage.setItem(backupKey, legacyData);
+          } catch {}
+          console.error(
+            `❌ local_workouts is corrupted; backed up to ${backupKey}. ` +
+              'Writes are now blocked to prevent data loss.',
+            parseError
+          );
+          return { workouts: [], ok: false };
+        }
       }
 
       // Sort by start time (newest first)

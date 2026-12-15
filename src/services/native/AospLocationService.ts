@@ -42,10 +42,22 @@ export interface AospTrackingOptions {
   notificationBody?: string;
 }
 
+export type GpsWarmupPhase = 'disabled' | 'acquiring' | 'cached' | 'locked';
+
+export interface GpsWarmupSnapshot {
+  phase: GpsWarmupPhase;
+  cached: boolean;
+  satellitesInView: number;
+  satellitesUsed: number;
+  location: AospLocationObject | null;
+}
+
 interface NativeKratosLocationModule {
   isLocationEnabled(): Promise<boolean>;
   getProviderStatus(): Promise<AospProviderStatus>;
   isTracking(): Promise<boolean>;
+  startWarmup(): Promise<boolean>;
+  stopWarmup(): Promise<boolean>;
   startTracking(options: AospTrackingOptions): Promise<boolean>;
   updateNotification(title: string, body: string): Promise<boolean>;
   stopTracking(): Promise<boolean>;
@@ -60,6 +72,7 @@ const NativeKratosLocation: NativeKratosLocationModule | undefined =
   NativeModules.KratosLocation;
 
 const EVENT_LOCATION_UPDATE = 'KratosLocationUpdate';
+const EVENT_GPS_WARMUP = 'KratosGpsWarmup';
 
 class AospLocationService {
   private emitter: NativeEventEmitter | null = null;
@@ -216,6 +229,27 @@ class AospLocationService {
       throw new Error('KratosLocation native AOSP module is unavailable');
     }
     return NativeKratosLocation.getCurrentPosition(timeoutMs);
+  }
+
+  async startWarmup(): Promise<boolean> {
+    if (!NativeKratosLocation?.startWarmup) return false;
+    return NativeKratosLocation.startWarmup();
+  }
+
+  async stopWarmup(): Promise<boolean> {
+    if (!NativeKratosLocation?.stopWarmup) return false;
+    return NativeKratosLocation.stopWarmup();
+  }
+
+  subscribeWarmup(handler: (snapshot: GpsWarmupSnapshot) => void): () => void {
+    const emitter = this.getEmitter();
+    if (!emitter) {
+      return () => {};
+    }
+    const sub: EmitterSubscription = emitter.addListener(EVENT_GPS_WARMUP, handler);
+    return () => {
+      sub.remove();
+    };
   }
 
   subscribe(handler: (location: AospLocationObject) => void): () => void {

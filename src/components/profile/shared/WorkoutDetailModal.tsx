@@ -18,6 +18,9 @@ import type { LocalWorkout } from '../../../services/fitness/LocalWorkoutStorage
 import type { Workout } from '../../../types/workout';
 import { useUnitPreference } from '../../../hooks/useUnitPreference';
 import { getActivityConfig } from '../../../config/activities';
+import { Kratos2DMap } from '../../map/Kratos2DMap';
+import { ElevationProfileChart } from '../../map/ElevationProfileChart';
+import { TERRAIN_CATALOG } from '../../../utils/routeGeometry';
 
 interface WorkoutDetailModalProps {
   visible: boolean;
@@ -123,6 +126,48 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
             style={styles.content}
             showsVerticalScrollIndicator={false}
           >
+            {run.routePoints && run.routePoints.length >= 2 && (
+              <View style={{ marginBottom: 14 }}>
+                <Kratos2DMap
+                  mode="summary"
+                  points={run.routePoints}
+                  height={180}
+                  accentColor={activityConfig.accentColor}
+                  distanceLabel={formatDistance(workout.distance)}
+                  showZoomControls={false}
+                />
+                {run.elevationProfile && run.elevationProfile.length >= 2 && (
+                  <ElevationProfileChart
+                    profile={run.elevationProfile}
+                    minM={run.altitudeMin}
+                    maxM={run.altitudeMax}
+                    gainM={run.elevation}
+                    lossM={run.elevationLoss}
+                    isMetric={isMetric}
+                  />
+                )}
+              </View>
+            )}
+
+            {run.terrain && (
+              <View
+                style={{
+                  alignSelf: 'flex-start',
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderRadius: 999,
+                  backgroundColor: theme.colors.violetMuted,
+                  borderWidth: 1,
+                  borderColor: 'rgba(139, 92, 246, 0.35)',
+                  marginBottom: 12,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.violetBright }}>
+                  Terrain: {TERRAIN_CATALOG[run.terrain]?.label ?? run.terrain}
+                </Text>
+              </View>
+            )}
+
             <View style={styles.statsRow}>
               <View style={styles.statBox}>
                 <Text style={styles.statLabel}>Distance</Text>

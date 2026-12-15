@@ -1,10 +1,14 @@
 /**
- * WorkoutSummaryModal - Post-run summary
- * Shows the run's stats and splits, and publishes it to Nostr as a kind 1301
- * note when auto-publish is on (Settings → Nostr). The publish status row
- * always says where the run is: published, publishing, failed (retry), or
- * saved on this device only. The first time a run publishes, a one-line note
- * says that published runs are public.
+ * WorkoutSummaryModal - Post-workout 2D Route Map, Telemetry & Privacy-First Nostr Publishing
+ *
+ * Displays:
+ * - Pure-2D recorded route map (Kratos2DMap summary mode) + altitude profile sparkline
+ * - Distance, Time, Pace/Speed, Calories, Altitude Min/Max, Elevation D+/D-, Splits
+ * - Auto-inferred & editable Terrain pill (Flat / Rolling / Hilly / Mountain / Trail / Paved)
+ * - Encrypted-at-rest AndroidKeyStore AES-256-GCM confirmation badge
+ * - Explicit "Include Route Map on Nostr" privacy toggle:
+ *     - ON  -> publishes kind 1301 + kind 33301 route map (polyline + GeoJSON)
+ *     - OFF -> hides map & strips ALL GPS coordinates, publishing distance & stats only
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -15,9 +19,9 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  Dimensions,
   ActivityIndicator,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
@@ -27,73 +31,101 @@ import type { Split } from '../../services/activity/SplitTrackingService';
 import TTSAnnouncementService from '../../services/activity/TTSAnnouncementService';
 import { activityMetricsService } from '../../services/activity/ActivityMetricsService';
 import { publishRun } from '../../services/nostr/publishRun';
-import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
 import WorkoutStatusTracker from '../../services/fitness/WorkoutStatusTracker';
 import LocalWorkoutStorageService from '../../services/fitness/LocalWorkoutStorageService';
-import { NostrPostingPreferencesService } from '../../services/activity/NostrPostingPreferencesService';
 import { PostingErrorBoundary } from '../ui/PostingErrorBoundary';
-import { AnimatedNumber } from '../ui/AnimatedNumber';
+import { ThemedSwitch } from '../ui/ThemedSwitch';
+import { Kratos2DMap } from '../map/Kratos2DMap';
+import { ElevationProfileChart } from '../map/ElevationProfileChart';
 import { useUnitPreference } from '../../hooks/useUnitPreference';
-import { SummarySplits } from './SummarySplits';
-import { getActivityConfig, type MovementActivityType } from '../../config/activities';
+import {
+  formatSpeedValue,
+  getActivityConfig,
+  type MovementActivityType,
+} from '../../config/activities';
+import {
+  TERRAIN_LIST,
+  inferTerrain,
+  type RoutePoint,
+  type TerrainType,
+} from '../../utils/routeGeometry';
+import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
 
-interface WorkoutSummaryProps {
+type PublishState =
+  | 'ready'
+  | 'publishing'
+  | 'published'
+  | 'failed'
+  | 'local'
+  | 'unsaved';
+
+interface WorkoutSummaryModalProps {
   visible: boolean;
   onClose: () => void;
   workout: {
     type: MovementActivityType;
-    distance: number; // in meters
-    duration: number; // in seconds
+    distance: number;
+    duration: number;
     calories: number;
-    elevation?: number; // D+ in meters
-    elevationLoss?: number; // D- in meters
+    elevation?: number;
+    elevationLoss?: number;
+    altitudeMin?: number;
+    altitudeMax?: number;
+    altitudeAvg?: number;
+    elevationProfile?: number[];
+    terrain?: TerrainType;
+    routePoints?: RoutePoint[];
     pace?: number;
-    speed?: number; // avg km/h
-    maxSpeed?: number; // max km/h
+    speed?: number;
+    maxSpeed?: number;
     splits?: Split[];
-    localWorkoutId?: string; // Absent when the local save failed
+    localWorkoutId?: string;
   };
 }
 
-/**
- * - checking: reading saved status and preferences
- * - publishing / published / failed: the 1301 publish
- * - off: auto-publish is off; the user can publish this run by hand
- * - local: saved on this device only (no distance, or no signing key)
- * - unsaved: the local save failed, so there is nothing to publish
- */
-type PublishState = 'checking' | 'publishing' | 'published' | 'failed' | 'off' | 'local' | 'unsaved';
-
-const PUBLIC_NOTICE_KEY = '@runstr:public_run_notice_seen';
-
-export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
+export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   visible,
   onClose,
   workout,
 }) => {
-  const { isMetric, distanceLabel } = useUnitPreference();
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [publishState, setPublishState] = useState<PublishState>('checking');
-  const [showPublicNotice, setShowPublicNotice] = useState(false);
-  // Guards against a second publish while one is in flight (effects can re-run)
+  const { isMetric, paceLabel, speedLabel } = useUnitPreference();
+  const hasRoute = (workout.routePoints?.length ?? 0) >= 2;
+  const [includeRouteMap, setIncludeRouteMap] = useState<boolean>(hasRoute);
+  const [terrain, setTerrain] = useState<TerrainType>(
+    workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
+  );
+  const [publishState, setPublishState] = useState<PublishState>('ready');
+  const [publishedWithMap, setPublishedWithMap] = useState<boolean>(false);
   const publishingRef = useRef(false);
 
-  const formatDistance = (meters: number): string => {
-    const value = isMetric ? meters / 1000 : meters * 0.000621371;
-    return `${value.toFixed(2)} ${distanceLabel}`;
-  };
+  useEffect(() => {
+    setIncludeRouteMap((workout.routePoints?.length ?? 0) >= 2);
+    setTerrain(
+      workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
+    );
+  }, [workout]);
+
+  const activityConfig = getActivityConfig(workout.type);
+
+  const formatDistance = (meters: number): string =>
+    isMetric
+      ? `${(meters / 1000).toFixed(2)} km`
+      : `${(meters * 0.000621371).toFixed(2)} mi`;
 
   const formatDuration = (seconds: number): string => {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
+    const secs = Math.floor(seconds % 60);
     const mmss = `${minutes.toString().padStart(hours > 0 ? 2 : 1, '0')}:${secs
       .toString()
       .padStart(2, '0')}`;
     return hours > 0 ? `${hours}:${mmss}` : mmss;
   };
 
-  const activityConfig = getActivityConfig(workout.type);
+  const formatAltitude = (m?: number): string => {
+    if (m === undefined) return '--';
+    return isMetric ? `${Math.round(m)} m` : `${Math.round(m * 3.28084)} ft`;
+  };
 
   const createPublishableWorkout = async (workoutId: string): Promise<PublishableWorkout> => {
     const npub = await AsyncStorage.getItem('@runstr:npub');
@@ -113,6 +145,13 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
       sourceApp: 'Kratos',
       elevationGain: workout.elevation,
       elevationLoss: workout.elevationLoss,
+      altitudeMin: workout.altitudeMin,
+      altitudeMax: workout.altitudeMax,
+      altitudeAvg: workout.altitudeAvg,
+      terrain,
+      // Privacy guard: strip coordinates entirely when user toggles route map OFF
+      routePoints: includeRouteMap ? workout.routePoints : undefined,
+      includeRouteMap: includeRouteMap && hasRoute,
       speed: workout.speed,
       maxSpeed: workout.maxSpeed,
       unitSystem: isMetric ? 'metric' : 'imperial',
@@ -120,7 +159,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
       metadata: {
         title: activityConfig.kind1301Title,
         sourceApp: 'Kratos',
-        notes: `Tracked ${formatDistance(workout.distance)} ${activityConfig.label.toLowerCase()} with Kratos`,
+        notes:
+          stored?.notes ||
+          `Tracked ${formatDistance(workout.distance)} ${activityConfig.label.toLowerCase()} with Kratos`,
       },
       pace: workout.pace,
       splits: workout.splits,
@@ -132,20 +173,26 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
     if (!workoutId || publishingRef.current) return;
     publishingRef.current = true;
     setPublishState('publishing');
+    const shareMap = includeRouteMap && hasRoute;
     const result = await publishRun(await createPublishableWorkout(workoutId));
-    setPublishState(
-      result.status === 'published' ? 'published' : result.status === 'noSigner' ? 'local' : 'failed'
-    );
+    if (result.status === 'published') {
+      setPublishedWithMap(shareMap);
+      setPublishState('published');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else if (result.status === 'noSigner') {
+      setPublishState('local');
+    } else {
+      setPublishState('failed');
+    }
     publishingRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workout]);
+  }, [workout, includeRouteMap, hasRoute, terrain]);
 
-  // Decide the publish state when the modal opens; auto-publish if enabled
+  // Check if already published; never auto-publish a route map without user toggling/confirming
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    const decide = async () => {
-      setPublishState('checking');
+    (async () => {
       if (!workout.localWorkoutId) {
         setPublishState('unsaved');
         return;
@@ -156,26 +203,13 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
         setPublishState('published');
         return;
       }
-      // A fresh run (not a reopen of a published one): success haptic
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      // A step-only session has no run to publish
-      if (!(workout.distance > 0)) {
-        setPublishState('local');
-        return;
-      }
-      const enabled = await NostrPostingPreferencesService.isAutoPostEnabled();
-      if (cancelled) return;
-      if (!enabled) {
-        setPublishState('off');
-        return;
-      }
-      await publish();
-    };
-    decide();
+      setPublishState('ready');
+    })();
     return () => {
       cancelled = true;
     };
-  }, [visible, workout.localWorkoutId, workout.distance, publish]);
+  }, [visible, workout.localWorkoutId]);
 
   // Listen for SpellboundOS watch summary actions (Publish Nostr / Keep Local)
   useEffect(() => {
@@ -189,194 +223,240 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
     });
   }, [visible, publish, onClose]);
 
-  // First publish ever: say once that published runs are public
-  useEffect(() => {
-    if (publishState !== 'published') return;
-    let cancelled = false;
-    (async () => {
-      try {
-        if (await AsyncStorage.getItem(PUBLIC_NOTICE_KEY)) return;
-        await AsyncStorage.setItem(PUBLIC_NOTICE_KEY, 'true');
-        if (!cancelled) setShowPublicNotice(true);
-      } catch {
-        // Not worth surfacing; the note is informational
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [publishState]);
-
-  // Read the summary aloud once the slide-in animation finishes
+  // Voice recap
   useEffect(() => {
     if (!visible) return;
     const timer = setTimeout(async () => {
-      setIsSpeaking(true);
       await TTSAnnouncementService.announceSummary(workout);
-      setIsSpeaking(false);
     }, 500);
     return () => {
       clearTimeout(timer);
       TTSAnnouncementService.stopSpeaking();
-      setIsSpeaking(false);
     };
   }, [visible, workout]);
 
-  const renderPublishStatus = () => {
-    switch (publishState) {
-      case 'checking':
-        return null;
-      case 'publishing':
-        return (
-          <View style={styles.statusRow}>
-            <ActivityIndicator size="small" color={theme.colors.textMuted} />
-            <Text style={styles.statusText}>Publishing to Nostr…</Text>
-          </View>
-        );
-      case 'published':
-        return (
-          <View style={styles.statusBlock}>
-            <View style={styles.statusRow}>
-              <Ionicons name="checkmark-circle" size={18} color={theme.colors.accent} />
-              <Text style={styles.statusTextStrong}>Published to Nostr</Text>
-            </View>
-            {showPublicNotice && (
-              <Text style={styles.noticeText}>
-                Published runs are public, and other Nostr apps can show them.
-                You can turn this off in Settings &gt; Nostr.
-              </Text>
-            )}
-          </View>
-        );
-      case 'failed':
-      case 'off':
-        return (
-          <View style={styles.statusBlock}>
-            <Text style={styles.statusText}>
-              {publishState === 'failed'
-                ? 'Couldn’t reach relays. Your run is saved on this device.'
-                : 'Saved on this device.'}
-            </Text>
-            <TouchableOpacity style={styles.publishButton} onPress={publish} activeOpacity={0.8}>
-              <Ionicons name="paper-plane-outline" size={18} color={theme.colors.background} />
-              <Text style={styles.publishButtonText}>
-                {publishState === 'failed' ? 'Retry' : 'Publish to Nostr'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        );
-      case 'local':
-        return (
-          <View style={styles.statusRow}>
-            <Ionicons name="phone-portrait-outline" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.statusText}>Saved on this device</Text>
-          </View>
-        );
-      case 'unsaved':
-        return (
-          <View style={styles.statusRow}>
-            <Ionicons name="alert-circle-outline" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.statusText}>This run couldn’t be saved</Text>
-          </View>
-        );
-    }
-  };
+  const primaryPaceOrSpeed =
+    activityConfig.primaryMetric === 'speed' && workout.speed !== undefined
+      ? `${formatSpeedValue(workout.speed, isMetric ? 'metric' : 'imperial')} ${speedLabel}`
+      : workout.pace !== undefined
+      ? `${activityMetricsService.formatPace(
+          isMetric ? workout.pace * 60 : workout.pace * 60 * 1.60934
+        )} ${paceLabel}`
+      : '--';
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <PostingErrorBoundary
-        onClose={onClose}
-        fallbackTitle="Run Error"
-        fallbackMessage="There was an error showing your run. It is still saved on this device."
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-              <View style={styles.header}>
-                <Text style={styles.title}>{activityConfig.label} complete</Text>
-                {isSpeaking && (
-                  <View style={styles.speakingIndicator}>
-                    <Ionicons name="volume-medium" size={14} color={theme.colors.textMuted} />
-                    <Text style={styles.speakingText}>Speaking</Text>
-                  </View>
-                )}
-                <TouchableOpacity style={styles.closeButton} onPress={onClose}>
-                  <Ionicons name="close" size={24} color={theme.colors.textMuted} />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.statsGrid}>
-                {workout.distance > 0 && (
-                  <View style={styles.statCard}>
-                    <AnimatedNumber
-                      value={workout.distance}
-                      style={styles.statValue}
-                      format={formatDistance}
-                      animateOnMount
-                    />
-                    <Text style={styles.statLabel}>Distance</Text>
-                  </View>
-                )}
-                <View style={styles.statCard}>
-                  <AnimatedNumber
-                    value={workout.duration}
-                    style={styles.statValue}
-                    format={formatDuration}
-                    animateOnMount
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <PostingErrorBoundary onClose={onClose} fallbackTitle="Summary Error">
+        <View style={styles.overlay}>
+          <View style={styles.sheet}>
+            {/* Top Header */}
+            <View style={styles.header}>
+              <View style={styles.headerLeft}>
+                <View style={[styles.sportIconWrap, { borderColor: `${activityConfig.accentColor}66` }]}>
+                  <Ionicons
+                    name={activityConfig.icon as any}
+                    size={18}
+                    color={activityConfig.accentColor}
                   />
-                  <Text style={styles.statLabel}>Time</Text>
                 </View>
-                {activityConfig.primaryMetric === 'speed' ? (
-                  <>
-                    <View style={styles.statCard}>
-                      <Text style={styles.statValue}>
-                        {activityMetricsService.formatSpeed(workout.speed || 0)}
-                      </Text>
-                      <Text style={styles.statLabel}>Avg Speed</Text>
-                    </View>
-                    {workout.maxSpeed !== undefined && workout.maxSpeed > 0 && (
-                      <View style={styles.statCard}>
-                        <Text style={styles.statValue}>
-                          {activityMetricsService.formatSpeed(workout.maxSpeed)}
-                        </Text>
-                        <Text style={styles.statLabel}>Max Speed</Text>
-                      </View>
-                    )}
-                  </>
-                ) : (
-                  <View style={styles.statCard}>
-                    <Text style={styles.statValue}>{activityMetricsService.formatPace(workout.pace)}</Text>
-                    <Text style={styles.statLabel}>Pace</Text>
+                <View>
+                  <Text style={styles.headerTitle}>{activityConfig.label} Complete</Text>
+                  <View style={styles.vaultRow}>
+                    <Ionicons name="lock-closed" size={11} color={theme.colors.success} />
+                    <Text style={styles.vaultText}>Encrypted on-device (AES-256-GCM)</Text>
                   </View>
-                )}
-                {workout.elevation !== undefined && workout.elevation > 0 && (
-                  <View style={styles.statCard}>
-                    <Text style={styles.statValue}>+{workout.elevation.toFixed(0)}m</Text>
-                    <Text style={styles.statLabel}>Elev Gain</Text>
-                  </View>
-                )}
-                {workout.elevationLoss !== undefined && workout.elevationLoss > 0 && (
-                  <View style={styles.statCard}>
-                    <Text style={styles.statValue}>-{workout.elevationLoss.toFixed(0)}m</Text>
-                    <Text style={styles.statLabel}>Elev Loss</Text>
-                  </View>
-                )}
-                {workout.calories > 0 && (
-                  <View style={styles.statCard}>
-                    <Text style={styles.statValue}>{workout.calories}</Text>
-                    <Text style={styles.statLabel}>Calories</Text>
-                  </View>
-                )}
+                </View>
               </View>
+              <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+                <Ionicons name="close" size={20} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
 
-              {workout.splits && workout.splits.length > 0 && (
-                <SummarySplits splits={workout.splits} isMetric={isMetric} />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.scrollContent}
+            >
+              {/* Recorded 2D Route Map Preview */}
+              {hasRoute && (
+                <View style={styles.mapContainer}>
+                  <Kratos2DMap
+                    mode="summary"
+                    points={workout.routePoints || []}
+                    height={196}
+                    accentColor={activityConfig.accentColor}
+                    distanceLabel={formatDistance(workout.distance)}
+                    showZoomControls={false}
+                  />
+                  {!includeRouteMap && (
+                    <View style={styles.privacyMapMask}>
+                      <Ionicons name="eye-off-outline" size={26} color={theme.colors.violetBright} />
+                      <Text style={styles.privacyMaskTitle}>Map Private — Local Vault Only</Text>
+                      <Text style={styles.privacyMaskSub}>
+                        Only distance & workout stats will be shared on Nostr
+                      </Text>
+                    </View>
+                  )}
+                </View>
               )}
 
-              {renderPublishStatus()}
+              {/* Altitude Profile Sparkline */}
+              {workout.elevationProfile && workout.elevationProfile.length >= 2 && (
+                <ElevationProfileChart
+                  profile={workout.elevationProfile}
+                  minM={workout.altitudeMin}
+                  maxM={workout.altitudeMax}
+                  gainM={workout.elevation}
+                  lossM={workout.elevationLoss}
+                  isMetric={isMetric}
+                />
+              )}
 
-              <TouchableOpacity style={styles.doneButton} onPress={onClose} activeOpacity={0.8}>
-                <Text style={styles.doneButtonText}>Done</Text>
+              {/* Core Telemetry Grid */}
+              <View style={styles.metricsGrid}>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>DISTANCE</Text>
+                  <Text style={styles.metricValue}>{formatDistance(workout.distance)}</Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>DURATION</Text>
+                  <Text style={styles.metricValue}>{formatDuration(workout.duration)}</Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>
+                    {activityConfig.primaryMetric === 'speed' ? 'AVG SPEED' : 'AVG PACE'}
+                  </Text>
+                  <Text style={styles.metricValue}>{primaryPaceOrSpeed}</Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>CALORIES</Text>
+                  <Text style={styles.metricValue}>{Math.round(workout.calories)} kcal</Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>ELEV D+ / D-</Text>
+                  <Text style={styles.metricValue}>
+                    +{formatAltitude(workout.elevation ?? 0)} / -{formatAltitude(workout.elevationLoss ?? 0)}
+                  </Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <Text style={styles.metricLabel}>ALTITUDE</Text>
+                  <Text style={styles.metricValue}>
+                    {workout.altitudeMin !== undefined && workout.altitudeMax !== undefined
+                      ? `${formatAltitude(workout.altitudeMin)}–${formatAltitude(workout.altitudeMax)}`
+                      : '--'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Terrain Selector */}
+              <View style={styles.sectionBlock}>
+                <Text style={styles.sectionEyebrow}>TERRAIN</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.terrainRow}
+                >
+                  {TERRAIN_LIST.map((item) => {
+                    const active = terrain === item.id;
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        style={[styles.terrainChip, active && styles.terrainChipActive]}
+                        onPress={() => setTerrain(item.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.terrainChipText,
+                            active && styles.terrainChipTextActive,
+                          ]}
+                        >
+                          {item.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {/* Privacy Toggle for Nostr Route Map */}
+              {hasRoute && (
+                <View style={styles.privacyToggleCard}>
+                  <View style={styles.privacyTextCol}>
+                    <View style={styles.privacyTitleRow}>
+                      <Ionicons
+                        name={includeRouteMap ? 'map' : 'shield-checkmark'}
+                        size={15}
+                        color={includeRouteMap ? theme.colors.violetBright : theme.colors.success}
+                      />
+                      <Text style={styles.privacyTitle}>Include Route Map on Nostr</Text>
+                    </View>
+                    <Text style={styles.privacySub}>
+                      {includeRouteMap
+                        ? 'Publishes kind 1301 + kind 33301 route map (polyline & GeoJSON)'
+                        : 'Map stripped — publishes distance, time, elevation, terrain & calories only'}
+                    </Text>
+                  </View>
+                  <ThemedSwitch value={includeRouteMap} onValueChange={setIncludeRouteMap} />
+                </View>
+              )}
+
+              {/* Publish Status / Actions */}
+              {publishState === 'published' ? (
+                <View style={styles.publishedBanner}>
+                  <Ionicons name="checkmark-circle" size={20} color={theme.colors.success} />
+                  <Text style={styles.publishedText}>
+                    {publishedWithMap
+                      ? 'Published to Nostr with 2D Route Map (kind 1301 + 33301)'
+                      : 'Published to Nostr (distance & stats only — map kept private)'}
+                  </Text>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  onPress={publish}
+                  disabled={publishState === 'publishing' || publishState === 'unsaved'}
+                  activeOpacity={0.85}
+                  style={styles.publishBtnWrap}
+                >
+                  <LinearGradient
+                    colors={['#A855F7', '#8B5CF6', '#6D28D9']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.publishBtn}
+                  >
+                    {publishState === 'publishing' ? (
+                      <>
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <Text style={styles.publishBtnText}>Publishing to Nostr...</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Ionicons name="paper-plane" size={18} color="#FFFFFF" />
+                        <Text style={styles.publishBtnText}>
+                          {includeRouteMap && hasRoute
+                            ? 'Publish Workout + Map to Nostr'
+                            : 'Publish Distance & Stats Only'}
+                        </Text>
+                      </>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
+
+              {publishState === 'failed' && (
+                <Text style={styles.errorHint}>
+                  Relay publish failed — your encrypted workout is safely stored on-device. Tap to retry.
+                </Text>
+              )}
+              {publishState === 'local' && (
+                <Text style={styles.errorHint}>
+                  No Nostr signer available — workout saved encrypted on this device.
+                </Text>
+              )}
+
+              <TouchableOpacity style={styles.doneBtn} onPress={onClose} activeOpacity={0.8}>
+                <Text style={styles.doneBtnText}>
+                  {publishState === 'published' ? 'Done' : 'Keep Local Encrypted Only'}
+                </Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -387,129 +467,244 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryProps> = ({
 };
 
 const styles = StyleSheet.create({
-  modalOverlay: {
+  overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: theme.colors.modalOverlay,
+    justifyContent: 'flex-end',
   },
-  modalContent: {
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.borderRadius.large,
-    width: '90%',
-    maxWidth: 400,
-    maxHeight: Dimensions.get('window').height * 0.85,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  scrollContent: {
-    padding: 24,
+  sheet: {
+    backgroundColor: theme.colors.cardBackground,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+    maxHeight: '92%',
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: 24,
   },
   header: {
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  closeButton: {
-    position: 'absolute',
-    right: -8,
-    top: -8,
-    padding: 8,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-  },
-  speakingIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 8,
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  sportIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: theme.colors.violetMuted,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+  },
+  vaultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  vaultText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scrollContent: {
+    paddingBottom: 16,
+  },
+  mapContainer: {
+    position: 'relative',
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  privacyMapMask: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(7, 6, 11, 0.86)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
     gap: 6,
   },
-  speakingText: {
-    fontSize: 12,
-    color: theme.colors.textMuted,
+  privacyMaskTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: theme.colors.textBright,
   },
-  statsGrid: {
+  privacyMaskSub: {
+    fontSize: 12,
+    color: theme.colors.textSecondary,
+    textAlign: 'center',
+  },
+  metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginBottom: 20,
-    gap: 12,
+    gap: 10,
+    marginTop: 12,
   },
-  statCard: {
-    backgroundColor: theme.colors.background,
-    borderRadius: theme.borderRadius.medium,
-    padding: 12,
-    flex: 1,
-    minWidth: '30%',
-    alignItems: 'center',
+  metricTile: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+  },
+  metricLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: theme.colors.textMuted,
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
+  metricValue: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: theme.colors.textBright,
+    fontVariant: ['tabular-nums'],
+  },
+  sectionBlock: {
+    marginTop: 14,
+  },
+  sectionEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: theme.colors.textMuted,
+    letterSpacing: 1.4,
+    marginBottom: 8,
+  },
+  terrainRow: {
+    gap: 8,
+  },
+  terrainChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: theme.colors.surface,
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  statValue: {
-    fontSize: 20,
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.text,
-    marginBottom: 4,
+  terrainChipActive: {
+    backgroundColor: theme.colors.violetMuted,
+    borderColor: theme.colors.violetCore,
   },
-  statLabel: {
+  terrainChipText: {
     fontSize: 12,
-    color: theme.colors.textMuted,
-    textTransform: 'uppercase',
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
   },
-  statusRow: {
+  terrainChipTextActive: {
+    color: theme.colors.textBright,
+    fontWeight: '700',
+  },
+  privacyToggleCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    marginBottom: 8,
-  },
-  statusBlock: {
-    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
-    marginBottom: 8,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.3)',
   },
-  statusText: {
+  privacyTextCol: {
+    flex: 1,
+  },
+  privacyTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 3,
+  },
+  privacyTitle: {
     fontSize: 14,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
+    fontWeight: '700',
+    color: theme.colors.textBright,
   },
-  noticeText: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
-    paddingHorizontal: 16,
+  privacySub: {
+    fontSize: 11,
+    color: theme.colors.textSecondary,
+    lineHeight: 16,
   },
-  statusTextStrong: {
-    fontSize: 14,
-    color: theme.colors.text,
-    fontWeight: theme.typography.weights.medium,
+  publishBtnWrap: {
+    marginTop: 16,
+    borderRadius: 15,
+    overflow: 'hidden',
   },
-  publishButton: {
+  publishBtn: {
+    height: 52,
+    borderRadius: 15,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    alignSelf: 'stretch',
-    padding: 14,
-    borderRadius: theme.borderRadius.medium,
-    backgroundColor: theme.colors.text,
   },
-  publishButtonText: {
-    color: theme.colors.background,
-    fontSize: 16,
-    fontWeight: theme.typography.weights.bold,
+  publishBtnText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
-  doneButton: {
+  publishedBanner: {
+    marginTop: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    marginTop: 4,
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: 'rgba(34, 197, 94, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 197, 94, 0.35)',
   },
-  doneButtonText: {
-    color: theme.colors.textMuted,
-    fontSize: 16,
-    fontWeight: theme.typography.weights.medium,
+  publishedText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#BBF7D0',
+    lineHeight: 17,
+  },
+  errorHint: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#FCA5A5',
+    textAlign: 'center',
+  },
+  doneBtn: {
+    marginTop: 10,
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  doneBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: theme.colors.textSecondary,
   },
 });
