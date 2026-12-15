@@ -20,10 +20,7 @@ import {
   activateKeepAwakeAsync,
   deactivateKeepAwake,
 } from 'expo-keep-awake';
-import {
-  Audio,
-  InterruptionModeAndroid,
-} from 'expo-av';
+import { encryptedVaultService } from '../native/EncryptedVaultService';
 import { gpsHealthMonitor, type GPSHealthStatus } from './GPSHealthMonitor';
 import { workoutRecovery } from './WorkoutRecovery';
 import {
@@ -282,8 +279,8 @@ export class SimpleRunTracker {
   private readonly GPS_TIMEOUT_MS = 15000;
   private readonly WATCHDOG_CHECK_MS = 5000; // Check every 5 seconds
 
-  // Silent audio recording - keeps app alive in background (Android insurance)
-  private silentRecording: Audio.Recording | null = null;
+  // NOTE: Legacy silent microphone Audio.Recording keep-alive removed for privacy & security
+  // (pure AOSP KratosLocationForegroundService + PARTIAL_WAKE_LOCK handles background survival).
 
   // Debug state for diagnostic UI (GPS death diagnosis)
   private debugState = {
@@ -398,9 +395,6 @@ export class SimpleRunTracker {
 
     // Start periodic metrics save for crash recovery
     this.startMetricsSave();
-
-    // Start silent audio recording for extra Android background insurance
-    this.startSilentAudio();
 
     // Start WorkoutRecovery checkpointing (saves every 30 seconds)
     workoutRecovery.startCheckpointing(
@@ -674,8 +668,8 @@ export class SimpleRunTracker {
     // Stop periodic metrics save
     this.stopMetricsSave();
 
-    // Stop silent audio recording
-    await this.stopSilentAudio();
+    // Purge any unencrypted map tile caches accumulated during tracking
+    encryptedVaultService.purgeTransientCaches().catch(() => {});
 
     // Drain any buffered native AOSP GPS points before stopping
     await this.syncBufferedLocations();
@@ -1531,60 +1525,6 @@ export class SimpleRunTracker {
   }
 
   /**
-   * Start silent audio recording to keep app process alive in background
-   * This is an insurance policy for Android - some devices aggressively kill apps
-   * even with foreground services
-   */
-  private async startSilentAudio(): Promise<void> {
-    // Only needed on Android
-    if (Platform.OS !== 'android') return;
-
-    try {
-      // Configure audio session for background playback (Android-only)
-      await Audio.setAudioModeAsync({
-        staysActiveInBackground: true,
-        interruptionModeAndroid: InterruptionModeAndroid.DoNotMix,
-        shouldDuckAndroid: false,
-      });
-
-      // Recording trick: keeps audio session alive without needing a file
-      const recording = new Audio.Recording();
-      await recording.prepareToRecordAsync(
-        Audio.RecordingOptionsPresets.LOW_QUALITY
-      );
-      await recording.startAsync();
-      this.silentRecording = recording;
-      console.log(
-        '[SimpleRunTracker] Silent audio recording started (background keep-alive)'
-      );
-    } catch (e) {
-      // Non-fatal - GPS should still work without this
-      console.warn('[SimpleRunTracker] Silent audio failed (non-fatal):', e);
-    }
-  }
-
-  /**
-   * Stop silent audio recording
-   * FIX 5: Clear reference FIRST to prevent orphaned recordings
-   */
-  private async stopSilentAudio(): Promise<void> {
-    // FIX 5: Capture reference and clear immediately
-    // This prevents conflicts if startSilentAudio is called while we're stopping
-    const recording = this.silentRecording;
-    this.silentRecording = null;
-
-    if (!recording) return;
-
-    try {
-      await recording.stopAndUnloadAsync();
-      console.log('[SimpleRunTracker] Silent audio recording stopped');
-    } catch (e) {
-      // Non-fatal - reference already cleared, no orphan
-      console.warn('[SimpleRunTracker] Stop silent audio failed:', e);
-    }
-  }
-
-  /**
    * Check for active session and restore if found
    * MEMORY-ONLY ARCHITECTURE: Restores metrics only, GPS tracking restarts fresh
    */
@@ -1667,9 +1607,6 @@ export class SimpleRunTracker {
 
         // Start periodic metrics save
         this.startMetricsSave();
-
-        // Start silent audio for restored session too
-        this.startSilentAudio();
       }
 
       console.log(
@@ -1835,9 +1772,6 @@ export class SimpleRunTracker {
 
       // Start periodic metrics save
       this.startMetricsSave();
-
-      // Start silent audio
-      this.startSilentAudio();
 
       // Start WorkoutRecovery checkpointing (continues saving)
       workoutRecovery.startCheckpointing(

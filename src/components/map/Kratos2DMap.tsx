@@ -10,7 +10,9 @@
  * - Dynamic metric/imperial 2D scale bar & optional zoom +/- controls.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { encryptedVaultService } from '../../services/native/EncryptedVaultService';
 import {
   View,
   Text,
@@ -43,9 +45,13 @@ const TILE_SIZE = 256;
 const PRIMARY_TILE_URL = 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
 const FALLBACK_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILE_HEADERS = {
-  'User-Agent': 'Kratos/2.0.0 (Android AOSP; +https://github.com/Lwb89dev/kratos)',
+  'User-Agent': 'Mozilla/5.0 (compatible; AOSP-MapClient)',
+  'Cache-Control': 'no-store, no-cache',
+  Pragma: 'no-cache',
 };
 const MAX_RENDERED_TILES = 36;
+const MAX_TILE_NETWORK_ZOOM = 16;
+const MAP_STEALTH_PREF_KEY = '@kratos:map_stealth_offline';
 
 export interface CursorPosition {
   lat: number;
@@ -62,6 +68,11 @@ interface Kratos2DMapProps {
   accentColor?: string;
   distanceLabel?: string;
   showZoomControls?: boolean;
+  /**
+   * When true, strictly disables all remote raster tile fetches (pure offline
+   * vector topo grid) so zero GPS tile coordinates leave the device.
+   */
+  stealthOffline?: boolean;
   onRecenter?: () => void;
 }
 
@@ -86,10 +97,39 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
   accentColor = theme.colors.violetBright,
   distanceLabel,
   showZoomControls = mode === 'live',
+  stealthOffline,
 }) => {
   const [size, setSize] = useState({ width: 340, height });
-  const [liveZoom, setLiveZoom] = useState(16);
+  const [liveZoom, setLiveZoom] = useState(15);
   const [useFallbackTiles, setUseFallbackTiles] = useState(false);
+  const [userStealthPref, setUserStealthPref] = useState(false);
+
+  const isStealthActive = stealthOffline === true || (stealthOffline === undefined && userStealthPref);
+
+  useEffect(() => {
+    if (stealthOffline !== undefined) return;
+    AsyncStorage.getItem(MAP_STEALTH_PREF_KEY)
+      .then((val) => {
+        if (val === 'true') setUserStealthPref(true);
+      })
+      .catch(() => {});
+  }, [stealthOffline]);
+
+  // Wipe unencrypted Fresco/OkHttp tile caches on unmount so z/x/y tiles never persist on flash
+  useEffect(() => {
+    return () => {
+      encryptedVaultService.purgeTransientCaches().catch(() => {});
+    };
+  }, []);
+
+  const toggleStealthMode = () => {
+    const next = !userStealthPref;
+    setUserStealthPref(next);
+    AsyncStorage.setItem(MAP_STEALTH_PREF_KEY, next ? 'true' : 'false').catch(() => {});
+    if (next) {
+      encryptedVaultService.purgeTransientCaches().catch(() => {});
+    }
+  };
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height: h } = e.nativeEvent.layout;
@@ -121,11 +161,14 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
     return null;
   }, [mode, points, cursor, size.width, size.height, liveZoom]);
 
-  // Compute slippy tiles covering viewport
+  // Compute slippy tiles covering viewport (skipped completely in Offline Stealth mode)
   const tileLayer = useMemo(() => {
     if (!viewport) return { tiles: [], centerWorld: { x: 0, y: 0 } };
-    const z = Math.max(2, Math.min(18, Math.round(viewport.zoom)));
+    const z = Math.max(2, Math.min(MAX_TILE_NETWORK_ZOOM, Math.round(viewport.zoom)));
     const centerWorld = latLonToWorldPx(viewport.centerLat, viewport.centerLon, z, TILE_SIZE);
+    if (isStealthActive) {
+      return { tiles: [], centerWorld, z };
+    }
     const maxTileIdx = Math.pow(2, z);
 
     const leftWorld = centerWorld.x - size.width / 2;
@@ -153,7 +196,7 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
       }
     }
     return { tiles, centerWorld, z };
-  }, [viewport, size.width, size.height, useFallbackTiles]);
+  }, [viewport, size.width, size.height, useFallbackTiles, isStealthActive]);
 
   // Project route points to screen SVG coords
   const projected = useMemo(() => {
@@ -247,13 +290,13 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
         ))}
       </Svg>
 
-      {/* Pure 2D Slippy Raster Tiles (zero MapLibre) */}
-      {viewport && (
+      {/* Pure 2D Slippy Raster Tiles (disabled completely when Stealth Offline Grid is active) */}
+      {viewport && !isStealthActive && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {tileLayer.tiles.map((t) => (
             <Image
               key={t.key}
-              source={{ uri: t.uri, headers: TILE_HEADERS }}
+              source={{ uri: t.uri, headers: TILE_HEADERS, cache: 'reload' }}
               onError={() => {
                 if (!useFallbackTiles) setUseFallbackTiles(true);
               }}
@@ -413,12 +456,24 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
         </View>
       )}
 
-      {/* Zoom +/- controls in live mode */}
+      {/* Zoom +/- & Stealth Offline Grid controls in live mode */}
       {showZoomControls && viewport && (
         <View style={styles.zoomControls}>
           <TouchableOpacity
+            style={[styles.zoomBtn, isStealthActive && styles.zoomBtnStealthActive]}
+            onPress={toggleStealthMode}
+            activeOpacity={0.75}
+            accessibilityLabel="Toggle offline stealth map grid"
+          >
+            <Ionicons
+              name={isStealthActive ? 'shield-checkmark' : 'eye-off-outline'}
+              size={15}
+              color={isStealthActive ? '#4ADE80' : theme.colors.textBright}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity
             style={styles.zoomBtn}
-            onPress={() => setLiveZoom((z) => Math.min(18, z + 1))}
+            onPress={() => setLiveZoom((z) => Math.min(MAX_TILE_NETWORK_ZOOM, z + 1))}
             activeOpacity={0.75}
           >
             <Ionicons name="add" size={16} color={theme.colors.textBright} />
@@ -433,14 +488,16 @@ export const Kratos2DMap: React.FC<Kratos2DMapProps> = ({
         </View>
       )}
 
-      {/* Bottom scale bar + OSM attribution */}
+      {/* Bottom scale bar + attribution / stealth indicator */}
       {scaleInfo && (
         <View style={styles.bottomBar} pointerEvents="none">
           <View style={styles.scaleWrap}>
             <View style={[styles.scaleLine, { width: scaleInfo.widthPx }]} />
             <Text style={styles.scaleLabel}>{scaleInfo.label}</Text>
           </View>
-          <Text style={styles.attribution}>© OSM • CARTO</Text>
+          <Text style={styles.attribution}>
+            {isStealthActive ? 'OFFLINE STEALTH GRID • 0 TILE REQUESTS' : '© OSM • CARTO'}
+          </Text>
         </View>
       )}
     </View>
@@ -513,6 +570,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(139, 92, 246, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  zoomBtnStealthActive: {
+    borderColor: 'rgba(74, 222, 128, 0.65)',
+    backgroundColor: 'rgba(20, 48, 32, 0.9)',
   },
   bottomBar: {
     position: 'absolute',

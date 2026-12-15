@@ -58,6 +58,7 @@ interface NativeKratosLocationModule {
   isTracking(): Promise<boolean>;
   startWarmup(): Promise<boolean>;
   stopWarmup(): Promise<boolean>;
+  stopWarmupImmediately?(): Promise<boolean>;
   startTracking(options: AospTrackingOptions): Promise<boolean>;
   updateNotification(title: string, body: string): Promise<boolean>;
   stopTracking(): Promise<boolean>;
@@ -239,6 +240,13 @@ class AospLocationService {
   async stopWarmup(): Promise<boolean> {
     if (!NativeKratosLocation?.stopWarmup) return false;
     return NativeKratosLocation.stopWarmup();
+  }
+
+  async stopWarmupImmediately(): Promise<boolean> {
+    if (NativeKratosLocation?.stopWarmupImmediately) {
+      return NativeKratosLocation.stopWarmupImmediately();
+    }
+    return this.stopWarmup();
   }
 
   subscribeWarmup(handler: (snapshot: GpsWarmupSnapshot) => void): () => void {

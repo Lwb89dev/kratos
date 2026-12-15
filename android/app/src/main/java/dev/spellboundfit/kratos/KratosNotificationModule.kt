@@ -219,6 +219,7 @@ class KratosNotificationModule(private val reactContext: ReactApplicationContext
       .setAutoCancel(true)
       .setOngoing(false) // Required so SpellboundFit WatchNotificationListener forwards to watch
       .setCategory(category)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPriority(
         if (channelId == CHANNEL_NOSTR) NotificationCompat.PRIORITY_HIGH
         else NotificationCompat.PRIORITY_DEFAULT,

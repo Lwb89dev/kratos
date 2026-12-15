@@ -18,6 +18,9 @@ import {
   stashRunsForSignOut,
   claimStashedRuns,
 } from '../fitness/accountRunStash';
+import { encryptedVaultService } from '../native/EncryptedVaultService';
+import { aospLocationService } from '../native/AospLocationService';
+import { spellboundNotificationService } from '../native/SpellboundNotificationService';
 
 const HEX_PUBKEY_KEY = '@runstr:hex_pubkey';
 const LEGACY_NSEC_PURGED_NOTICE_KEY = '@kratos:legacy_nsec_purged_notice';
@@ -88,6 +91,14 @@ export class AuthService {
    */
   static async signOut(): Promise<ApiResponse> {
     try {
+      // Immediately terminate any warm GNSS chip / active tracking & wipe transient caches
+      await aospLocationService.stopWarmupImmediately().catch(() => {});
+      if (await aospLocationService.isTracking().catch(() => false)) {
+        await aospLocationService.stopTracking().catch(() => {});
+      }
+      await spellboundNotificationService.cancelAllNotifications().catch(() => {});
+      await encryptedVaultService.purgeTransientCaches().catch(() => {});
+
       await stashRunsForSignOut(await AsyncStorage.getItem(HEX_PUBKEY_KEY));
       await BunkerAuthProvider.clearSession();
       await clearNostrStorage();

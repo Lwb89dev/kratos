@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -45,6 +46,56 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
     private val FILE_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     private val KEYSTORE_LOCK = Any()
     private val VAULT_IO_LOCK = Any()
+
+    private val TRANSIENT_CACHE_DIRS = listOf(
+      "image_cache",
+      "image_manager_disk_cache",
+      "okhttp",
+      "http-cache",
+      "Audio",
+      "ExperienceData",
+      "ExponentExperienceData",
+    )
+
+    /**
+     * Wipe unencrypted Fresco/OkHttp map-tile & HTTP/audio disk caches so zero
+     * tile coordinates (z/x/y) or transient media linger on flash storage.
+     */
+    fun purgeTransientCachesSync(context: android.content.Context) {
+      // Clear Fresco in-memory + disk image pipeline caches safely if initialized
+      runCatching {
+        val frescoCls = Class.forName("com.facebook.drawee.backends.pipeline.Fresco")
+        val hasBeenInit = frescoCls.getMethod("hasBeenInitialized").invoke(null) as? Boolean
+        if (hasBeenInit == true) {
+          val pipeline = frescoCls.getMethod("getImagePipeline").invoke(null)
+          pipeline?.javaClass?.getMethod("clearCaches")?.invoke(pipeline)
+        }
+      }
+
+      val roots = listOfNotNull(context.cacheDir, context.externalCacheDir)
+      for (root in roots) {
+        for (name in TRANSIENT_CACHE_DIRS) {
+          val target = File(root, name)
+          if (target.exists()) {
+            runCatching { target.deleteRecursively() }
+          }
+        }
+        // Also delete any loose cached map tile / audio temp files directly in cacheDir
+        root.listFiles()?.forEach { child ->
+          if (child.isFile && (
+              child.name.endsWith(".png", true) ||
+                child.name.endsWith(".jpg", true) ||
+                child.name.endsWith(".webp", true) ||
+                child.name.endsWith(".m4a", true) ||
+                child.name.endsWith(".3gp", true) ||
+                child.name.endsWith(".tmp", true)
+              )
+          ) {
+            runCatching { child.delete() }
+          }
+        }
+      }
+    }
   }
 
   override fun getName(): String = MODULE_NAME
@@ -69,8 +120,26 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
     return dir
   }
 
+  private fun sha256Hex(input: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+  }
+
+  /**
+   * Collision-free, metadata-hiding vault path using SHA-256(key) so neither
+   * key separators nor user pubkeys appear in filesystem directory listings.
+   */
   private fun safeFileFor(key: String): File {
     require(FILE_KEY_PATTERN.matches(key)) { "Invalid vault file key" }
+    val hashName = sha256Hex("kratos-vault-file-v2:$key")
+    val dir = vaultDir().canonicalFile
+    val target = File(dir, "$hashName.enc").canonicalFile
+    require(target.parentFile == dir) { "Vault path escape rejected" }
+    return target
+  }
+
+  /** Legacy pre-hardening filename used only for one-time transparent migration. */
+  private fun legacyFileFor(key: String): File {
     val sanitized = key.replace(":", "_")
     val dir = vaultDir().canonicalFile
     val target = File(dir, "$sanitized.enc").canonicalFile
@@ -190,6 +259,11 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
             tmp.delete()
           }
           hardenOwnerOnly(file)
+          // Remove any legacy plaintext-named vault file after successful hashed write
+          val legacy = legacyFileFor(key)
+          if (legacy != file && legacy.exists()) {
+            legacy.delete()
+          }
         } finally {
           if (tmp.exists()) tmp.delete()
         }
@@ -205,8 +279,21 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
     try {
       val stored = synchronized(VAULT_IO_LOCK) {
         val file = safeFileFor(key)
-        if (!file.exists()) return@synchronized null
-        file.readText(Charsets.UTF_8)
+        if (file.exists()) {
+          return@synchronized file.readText(Charsets.UTF_8)
+        }
+        // Transparent one-time migration from legacy filename -> SHA-256 hashed filename
+        val legacy = legacyFileFor(key)
+        if (legacy.exists()) {
+          val data = legacy.readText(Charsets.UTF_8)
+          runCatching {
+            file.writeText(data, Charsets.UTF_8)
+            hardenOwnerOnly(file)
+            legacy.delete()
+          }
+          return@synchronized data
+        }
+        null
       }
       if (stored == null) {
         promise.resolve(null)
@@ -224,10 +311,22 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
       synchronized(VAULT_IO_LOCK) {
         val file = safeFileFor(key)
         if (file.exists()) file.delete()
+        val legacy = legacyFileFor(key)
+        if (legacy.exists()) legacy.delete()
       }
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("E_VAULT_DELETE", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun purgeTransientCaches(promise: Promise) {
+    try {
+      purgeTransientCachesSync(reactContext.applicationContext)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("E_PURGE_CACHE", e.message, e)
     }
   }
 }

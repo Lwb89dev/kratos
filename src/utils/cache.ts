@@ -1,4 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { safeJsonParse } from './security';
+
+const MAX_MEMORY_CACHE_ENTRIES = 100;
 
 interface CacheEntry<T> {
   data: T;
@@ -23,13 +26,17 @@ class SimpleCache {
     try {
       const stored = await AsyncStorage.getItem(`cache_${key}`);
       if (stored) {
-        const entry: CacheEntry<T> = JSON.parse(stored);
-        if (Date.now() - entry.timestamp < entry.ttl) {
-          // Update memory cache
+        const entry = safeJsonParse<CacheEntry<T>>(stored, 512 * 1024);
+        if (entry && Date.now() - entry.timestamp < entry.ttl) {
+          // Update memory cache with bounded capacity
+          if (this.memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+            const oldest = this.memoryCache.keys().next().value;
+            if (oldest) this.memoryCache.delete(oldest);
+          }
           this.memoryCache.set(key, entry);
           return entry.data;
         }
-        // Expired, clean up
+        // Expired or malformed, clean up
         await AsyncStorage.removeItem(`cache_${key}`);
       }
     } catch {
@@ -46,7 +53,11 @@ class SimpleCache {
       ttl: ttlMs || this.DEFAULT_TTL,
     };
 
-    // Update memory cache
+    // Update memory cache with bounded capacity
+    if (this.memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES && !this.memoryCache.has(key)) {
+      const oldest = this.memoryCache.keys().next().value;
+      if (oldest) this.memoryCache.delete(oldest);
+    }
     this.memoryCache.set(key, entry);
 
     // Persist to AsyncStorage (non-blocking)

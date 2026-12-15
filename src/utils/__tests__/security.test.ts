@@ -1,3 +1,4 @@
+import pako from 'pako';
 import {
   ActionRateLimiter,
   isPrivateOrLocalHost,
@@ -9,6 +10,7 @@ import {
   validateBunkerUri,
 } from '../security';
 import { parse1301Event } from '../../services/fitness/parse1301';
+import { getChunkCount, MAX_BACKUP_CHUNKS, safeGunzipToString } from '../../services/backup/backupChunks';
 
 describe('Kratos Security Hardening Primitives', () => {
   test('SSRF protection blocks loopback, RFC1918, link-local, integer/hex IPs & IPv6 mapped hosts', () => {
@@ -85,11 +87,19 @@ describe('Kratos Security Hardening Primitives', () => {
     const poisoned = 'Runner\u202Eevil\x00\x07Name';
     expect(sanitizeText(poisoned, 50)).toBe('RunnerevilName');
 
-    const logLine = 'Auth error for bunker://abc?relay=wss://x&secret=topsecret and nsec1abcdefghijklmnopqrstuvwx';
+    const logLine =
+      'Auth error for bunker://abc?relay=wss://x&secret=topsecret nsec1abcdefghijklmnopqrstuvwx npub1abcdefghijklmnopqrstuvwx kgcm1:YWJjZGVm {"latitude":45.46421,"longitude":9.18998}';
     const scrubbed = scrubSensitiveLogString(logLine);
     expect(scrubbed).not.toContain('topsecret');
     expect(scrubbed).not.toContain('nsec1abcd');
+    expect(scrubbed).not.toContain('npub1abcd');
+    expect(scrubbed).not.toContain('YWJjZGVm');
+    expect(scrubbed).not.toContain('45.46421');
+    expect(scrubbed).not.toContain('9.18998');
     expect(scrubbed).toContain('[REDACTED_NSEC]');
+    expect(scrubbed).toContain('[REDACTED_NPUB]');
+    expect(scrubbed).toContain('kgcm1:[REDACTED]');
+    expect(scrubbed).toContain('[REDACTED_COORD]');
     expect(scrubbed).toContain('bunker://[REDACTED]');
   });
 
@@ -129,5 +139,26 @@ describe('Kratos Security Hardening Primitives', () => {
     expect(parsed.elevationGain).toBeLessThanOrEqual(30_000);
     expect(parsed.calories).toBeLessThanOrEqual(50_000);
     expect((parsed.splits?.length ?? 0)).toBeLessThanOrEqual(200);
+  });
+
+  test('safeGunzipToString blocks gzip zip bombs exceeding max decompressed byte cap', () => {
+    // Highly compressible payload (~150 KB of repeated zeros compresses to < 300 bytes)
+    const bombPlain = '0'.repeat(150_000);
+    const bombGzip = pako.gzip(bombPlain);
+    expect(bombGzip.length).toBeLessThan(500);
+
+    // Must throw immediately when inflated size exceeds 64 KB cap
+    expect(() => safeGunzipToString(bombGzip, 64_000)).toThrow(/safety limit/i);
+
+    // Small legitimate payload inflates cleanly
+    const okGzip = pako.gzip(JSON.stringify({ ok: true }));
+    expect(safeGunzipToString(okGzip, 64_000)).toBe('{"ok":true}');
+  });
+
+  test('getChunkCount clamps forged giant chunk tags to MAX_BACKUP_CHUNKS (anti-OOM)', () => {
+    const forgedEvent = { tags: [['chunks', '99999999']] } as any;
+    expect(getChunkCount(forgedEvent)).toBe(MAX_BACKUP_CHUNKS);
+    expect(getChunkCount({ tags: [['chunks', '-5']] } as any)).toBe(0);
+    expect(getChunkCount({ tags: [['chunks', 'NaN']] } as any)).toBe(0);
   });
 });

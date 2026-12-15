@@ -126,7 +126,9 @@ class KratosWatchActionReceiver : BroadcastReceiver() {
       return
     }
 
-    Log.i(TAG, "Watch action received: $mappedAction")
+    if (BuildConfig.DEBUG) {
+      Log.i(TAG, "Watch action received: $mappedAction")
+    }
 
     // Dismiss one-shot summary/test notifications once acted upon so watch clears them
     if (notifId > 0 && mappedAction in setOf("keep_local", "publish_nostr", "test_ack", "test_reply")) {

@@ -18,8 +18,21 @@ if (!__DEV__) {
 
   const origWarn = console.warn.bind(console);
   const origError = console.error.bind(console);
-  const scrubArgs = (args) =>
-    args.map((a) => (typeof a === 'string' ? scrubSensitiveLogString(a) : a));
+  const scrubValue = (val) => {
+    if (typeof val === 'string') return scrubSensitiveLogString(val);
+    if (val instanceof Error) {
+      return `${val.name || 'Error'}: ${scrubSensitiveLogString(String(val.message || ''))}`;
+    }
+    if (val && typeof val === 'object') {
+      try {
+        return scrubSensitiveLogString(JSON.stringify(val)).slice(0, 512);
+      } catch {
+        return '[Object]';
+      }
+    }
+    return val;
+  };
+  const scrubArgs = (args) => args.map(scrubValue);
   console.warn = (...args) => origWarn(...scrubArgs(args));
   console.error = (...args) => origError(...scrubArgs(args));
 }

@@ -42,6 +42,8 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // Purge any unencrypted map-tile/HTTP disk caches left over from a prior session
+    KratosCryptoModule.purgeTransientCachesSync(this)
     SoLoader.init(this, OpenSourceMergedSoMapping)
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       load()

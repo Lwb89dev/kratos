@@ -250,6 +250,15 @@ class SpellboundNotificationService {
     }
   }
 
+  async cancelAllNotifications(): Promise<void> {
+    if (Platform.OS !== 'android' || !NativeKratosNotifications) return;
+    try {
+      await NativeKratosNotifications.cancelAllNotifications();
+    } catch {
+      // ignore
+    }
+  }
+
   /**
    * Send a live interactive test notification to SpellboundOS (Confirm + Quick Reply).
    */

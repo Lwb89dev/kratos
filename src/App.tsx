@@ -9,6 +9,7 @@ import { initializeWebSocketPolyfill } from './utils/webSocketPolyfill';
 import * as ExpoSplashScreen from 'expo-splash-screen';
 import { aospLocationService } from './services/native/AospLocationService';
 import { spellboundNotificationService } from './services/native/SpellboundNotificationService';
+import { sweepPlaintextAsyncStorage } from './services/native/EncryptedAsyncStorageBridge';
 
 import React from 'react';
 import { StatusBar, View, Text, StyleSheet, TouchableOpacity, AppState, Platform, LogBox } from 'react-native';
@@ -21,43 +22,7 @@ LogBox.ignoreLogs([
   'Error from relay',
 ]);
 
-let globalJsExceptionHandlerInstalled = false;
-
-function installGlobalJsExceptionHandler(): void {
-  if (globalJsExceptionHandlerInstalled) {
-    return;
-  }
-
-  const errorUtils = (globalThis as any)?.ErrorUtils;
-  if (
-    !errorUtils ||
-    typeof errorUtils.getGlobalHandler !== 'function' ||
-    typeof errorUtils.setGlobalHandler !== 'function'
-  ) {
-    console.warn('[App] ErrorUtils global handler unavailable; skipping install');
-    return;
-  }
-
-  const defaultHandler = errorUtils.getGlobalHandler();
-  errorUtils.setGlobalHandler((error: Error, isFatal?: boolean) => {
-    console.error('🚨 Global JS exception captured:', {
-      message: error?.message,
-      isFatal: Boolean(isFatal),
-      stack: error?.stack,
-    });
-
-    if (typeof defaultHandler === 'function') {
-      try {
-        defaultHandler(error, isFatal);
-      } catch (handlerError) {
-        console.error('🚨 Default global error handler failed:', handlerError);
-      }
-    }
-  });
-
-  globalJsExceptionHandlerInstalled = true;
-  console.log('[App] ✅ Installed global JS exception handler');
-}
+// Global JS exception handler is installed with secret/GPS scrubbing at bootstrap in index.js.
 
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -558,8 +523,6 @@ export default function App() {
   React.useEffect(() => {
     async function prepare() {
       try {
-        installGlobalJsExceptionHandler();
-
         // SENIOR DEVELOPER FIX: Initialize WebSocket polyfill immediately with error handling
         try {
           initializeWebSocketPolyfill();
@@ -587,6 +550,9 @@ export default function App() {
             // Non-critical - app continues without debugger
           }
         }
+
+        // Encrypt any remaining legacy plaintext keys & purge legacy nsec keys from RKStorage
+        await sweepPlaintextAsyncStorage();
 
         // Ensure AOSP notification channels for SpellboundFit / SpellboundOS mirroring
         await spellboundNotificationService.ensureReady();

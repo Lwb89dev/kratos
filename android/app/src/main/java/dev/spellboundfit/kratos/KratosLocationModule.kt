@@ -171,25 +171,31 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     return isNewer && !isSignificantlyLessAccurate && sameProvider
   }
 
+  private fun isMockLocation(location: Location): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      location.isMock
+    } else {
+      @Suppress("DEPRECATION")
+      location.isFromMockProvider
+    }
+  }
+
+  /**
+   * Hardware-GNSS-only cached fix lookup.
+   * Never queries NETWORK_PROVIDER or PASSIVE_PROVIDER (avoids Wi-Fi/cell-tower
+   * network location leakage and cross-app location snooping) and rejects mock GPS fixes.
+   */
   @SuppressLint("MissingPermission")
   private fun bestCachedLocation(lm: LocationManager): Location? {
-    val providers = try {
-      lm.getProviders(true)
+    val candidate = try {
+      lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
     } catch (_: SecurityException) {
-      return null
-    }
-    var best: Location? = null
-    for (provider in providers) {
-      val candidate = try {
-        lm.getLastKnownLocation(provider)
-      } catch (_: SecurityException) {
-        null
-      } catch (_: IllegalArgumentException) {
-        null
-      } ?: continue
-      if (isBetterCachedFix(candidate, best)) best = candidate
-    }
-    return best
+      null
+    } catch (_: IllegalArgumentException) {
+      null
+    } ?: return null
+    if (isMockLocation(candidate)) return null
+    return candidate
   }
 
   @ReactMethod
@@ -250,6 +256,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
   private fun startWarmupListenersLocked(lm: LocationManager) {
     val listener = object : LocationListener {
       override fun onLocationChanged(location: Location) {
+        if (isMockLocation(location)) return
         KratosGnssAssistance.liveFixSeen.set(true)
         cancelWarmupInitialSignal()
         latestWarmupFix = location
@@ -294,7 +301,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
           lm.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, mainExecutor) { loc ->
             if (warmupInitialSignal !== signal || !warmupActive) return@getCurrentLocation
             warmupInitialSignal = null
-            if (loc == null) return@getCurrentLocation
+            if (loc == null || isMockLocation(loc)) return@getCurrentLocation
             val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
             if (ageNanos in 0L..MAX_INITIAL_FIX_AGE_NANOS) {
               KratosGnssAssistance.liveFixSeen.set(true)
@@ -352,6 +359,16 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
       pendingStopRunnable = runnable
       mainHandler.postDelayed(runnable, STOP_GRACE_MS)
     }
+    promise.resolve(true)
+  }
+
+  /**
+   * Immediately stops GNSS warm-up and wipes the cached GPS fix from RAM
+   * (zero grace window). Called when app backgrounds (while idle) or signs out.
+   */
+  @ReactMethod
+  fun stopWarmupImmediately(promise: Promise) {
+    mainHandler.post { stopWarmupImmediate() }
     promise.resolve(true)
   }
 
@@ -494,6 +511,7 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
       }
       reactContext.startService(intent)
       KratosLocationBus.isRunning.set(false)
+      KratosLocationBus.clear()
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("E_STOP_TRACKING", e.message, e)
@@ -550,19 +568,18 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     }
     KratosGnssAssistance.prime(lm)
 
-    val provider = when {
-      lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-      lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-      else -> {
-        promise.reject("E_PROVIDER_DISABLED", "Location services are disabled")
-        return
-      }
+    val provider = if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+      LocationManager.GPS_PROVIDER
+    } else {
+      promise.reject("E_PROVIDER_DISABLED", "Hardware GPS provider is disabled")
+      return
     }
 
     val settled = AtomicBoolean(false)
 
     val singleListener = object : LocationListener {
       override fun onLocationChanged(location: Location) {
+        if (isMockLocation(location)) return
         if (settled.compareAndSet(false, true)) {
           try {
             lm.removeUpdates(this)

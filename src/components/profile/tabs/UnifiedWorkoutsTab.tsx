@@ -78,6 +78,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   const [postingWorkoutId, setPostingWorkoutId] = useState<string | null>(null);
   const [previewWorkout, setPreviewWorkout] = useState<Workout | null>(null);
   const [previewIncludeMap, setPreviewIncludeMap] = useState<boolean>(false);
+  const [previewPrivacyZone, setPreviewPrivacyZone] = useState<boolean>(true);
   // Workouts published from this device (the summary or History)
   const [postedIds, setPostedIds] = useState<Set<string>>(
     () => WorkoutStatusTracker.getPostedWorkoutIds()
@@ -203,8 +204,9 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
 
   const openPublishPreview = (workout: Workout) => {
     if (postingWorkoutId) return;
-    // Privacy-by-Default: map sharing always starts OFF in History preview too
+    // Privacy-by-Default: map sharing always starts OFF & 250m Home Privacy Zone starts ON
     setPreviewIncludeMap(false);
+    setPreviewPrivacyZone(true);
     setPreviewWorkout(workout);
   };
 
@@ -221,6 +223,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
       elevationGain: workout.elevation,
       routePoints: previewIncludeMap && hasRoute ? workout.routePoints : undefined,
       includeRouteMap: previewIncludeMap && hasRoute,
+      privacyZoneEnabled: previewPrivacyZone,
       unitSystem: isMetric ? 'metric' : 'imperial',
       canSyncToNostr: true,
     };
@@ -432,6 +435,8 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
         }
         includeRouteMap={previewIncludeMap}
         onToggleRouteMap={setPreviewIncludeMap}
+        privacyZoneEnabled={previewPrivacyZone}
+        onTogglePrivacyZone={setPreviewPrivacyZone}
         isPublishing={postingWorkoutId !== null}
         onCancel={() => setPreviewWorkout(null)}
         onConfirmPublish={handleConfirmHistoryPublish}

@@ -27,6 +27,7 @@ import { UnifiedSigningService, type AuthMethod } from '../services/auth/Unified
 import { BunkerAuthProvider } from '../services/auth/providers/bunkerAuthProvider';
 import { spellboundNotificationService } from '../services/native/SpellboundNotificationService';
 import { spellboundImportService } from '../services/fitness/SpellboundImportService';
+import { aospLocationService } from '../services/native/AospLocationService';
 
 export interface AlertState {
   visible: boolean;
@@ -298,13 +299,33 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
                 onPress: async () => {
                   hideAlert();
                   try {
+                    const hexPubkey = await AsyncStorage.getItem('@runstr:hex_pubkey').catch(() => null);
+                    // Stop GNSS immediately & wipe notifications + unencrypted tile/image disk caches
+                    await aospLocationService.stopWarmupImmediately().catch(() => {});
+                    if (await aospLocationService.isTracking().catch(() => false)) {
+                      await aospLocationService.stopTracking().catch(() => {});
+                    }
+                    await spellboundNotificationService.cancelAllNotifications().catch(() => {});
+                    await encryptedVaultService.purgeTransientCaches().catch(() => {});
+
                     await SecureNsecStorage.clearNsec();
                     await BunkerAuthProvider.clearSession();
-                    // Wipe this account's encrypted workout vault & checkpoint (other accounts'
-                    // stashes stay isolated in their own encrypted vault files).
+                    // Wipe this account's encrypted workout vault, checkpoint, AND personal stash
                     await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY).catch(() => {});
                     await encryptedVaultService.deleteItem('kratos_workout_checkpoint_v2').catch(() => {});
+                    if (hexPubkey) {
+                      const stashKey = `kratos_stash_${hexPubkey.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)}`;
+                      await encryptedVaultService.deleteItem(stashKey).catch(() => {});
+                    }
                     LocalWorkoutStorageService.resetCache();
+                    try {
+                      const { appCache } = await import('../utils/cache');
+                      await appCache.clear();
+                    } catch {}
+                    try {
+                      const unifiedCache = (await import('../services/cache/UnifiedNostrCache')).default;
+                      await unifiedCache.clear();
+                    } catch {}
                     // Wipe this account's preferences; legacy stashes of other accounts stay untouched
                     const keys = await AsyncStorage.getAllKeys();
                     await AsyncStorage.multiRemove(

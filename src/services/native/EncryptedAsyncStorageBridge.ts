@@ -3,18 +3,26 @@
  *
  * Wraps React Native's `AsyncStorage` singleton at app bootstrap (before any
  * screen or service initializes) so EVERY key/value written anywhere in Kratos
- * is transparently encrypted with hardware-backed AndroidKeyStore AES-256-GCM
+ * is unconditionally encrypted with hardware-backed AndroidKeyStore AES-256-GCM
  * (`KratosCryptoModule`, `kgcm1:...` envelope with random 12-byte IV + key-bound AAD)
  * before touching Android's `RKStorage` SQLite database.
  *
- * - Legacy plaintext entries from older builds are transparently re-encrypted in place on read.
- * - Tampered or corrupted GCM envelopes fail closed (return null) instead of trusting forged data.
+ * Hardening guarantees:
+ * - Unconditional encryption on every write (immune to `kgcm1:` prefix-spoofing bypass).
+ * - Proactive `sweepPlaintextAsyncStorage()` on startup encrypts any untouched legacy
+ *   plaintext entries AND permanently scrubs legacy `nsec` keys.
+ * - Tampered or corrupted GCM envelopes fail closed (return null).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules, Platform } from 'react-native';
 
 const ENVELOPE_PREFIX = 'kgcm1:';
+const FORBIDDEN_LEGACY_SECRET_KEYS = new Set([
+  '@runstr:user_nsec',
+  '@runstr:nsec_encrypted',
+  '@runstr:encryption_key',
+]);
 
 interface NativeKratosCrypto {
   encrypt(key: string, plaintext: string): Promise<string>;
@@ -22,6 +30,10 @@ interface NativeKratosCrypto {
 }
 
 let installed = false;
+let rawGetAllKeysRef: (() => Promise<readonly string[]>) | null = null;
+let rawMultiGetRef: ((keys: readonly string[]) => Promise<readonly [string, string | null][]>) | null = null;
+let rawMultiSetRef: ((pairs: [string, string][]) => Promise<void>) | null = null;
+let rawMultiRemoveRef: ((keys: readonly string[]) => Promise<void>) | null = null;
 
 export function installEncryptedAsyncStorage(): void {
   if (installed) return;
@@ -36,11 +48,17 @@ export function installEncryptedAsyncStorage(): void {
   const rawSetItem = AsyncStorage.setItem.bind(AsyncStorage);
   const rawMultiGet = AsyncStorage.multiGet.bind(AsyncStorage);
   const rawMultiSet = AsyncStorage.multiSet.bind(AsyncStorage);
+  const rawGetAllKeys = AsyncStorage.getAllKeys.bind(AsyncStorage);
+  const rawMultiRemove = AsyncStorage.multiRemove.bind(AsyncStorage);
 
-  const encryptValue = async (key: string, value: string): Promise<string> => {
-    if (value.startsWith(ENVELOPE_PREFIX)) return value;
-    return nativeCrypto.encrypt(key, value);
-  };
+  rawGetAllKeysRef = rawGetAllKeys;
+  rawMultiGetRef = rawMultiGet;
+  rawMultiSetRef = rawMultiSet;
+  rawMultiRemoveRef = rawMultiRemove;
+
+  // ALWAYS encrypt unconditionally — never bypass on matching prefix!
+  const encryptValue = async (key: string, value: string): Promise<string> =>
+    nativeCrypto.encrypt(key, value);
 
   const decryptValue = async (key: string, stored: string | null): Promise<string | null> => {
     if (stored === null || stored === undefined) return null;
@@ -65,6 +83,9 @@ export function installEncryptedAsyncStorage(): void {
     callback?: (error?: Error | null) => void
   ): Promise<void> => {
     try {
+      if (FORBIDDEN_LEGACY_SECRET_KEYS.has(key)) {
+        throw new Error('Refusing to persist forbidden legacy secret key');
+      }
       const encrypted = await encryptValue(key, value);
       await rawSetItem(key, encrypted);
       callback?.(null);
@@ -94,6 +115,11 @@ export function installEncryptedAsyncStorage(): void {
     callback?: (errors?: readonly (Error | null)[] | null) => void
   ): Promise<void> => {
     try {
+      for (const [k] of keyValuePairs) {
+        if (FORBIDDEN_LEGACY_SECRET_KEYS.has(k)) {
+          throw new Error('Refusing to persist forbidden legacy secret key');
+        }
+      }
       const encryptedPairs: [string, string][] = await Promise.all(
         keyValuePairs.map(async ([k, v]) => [k, await encryptValue(k, v)] as [string, string])
       );
@@ -131,6 +157,9 @@ export function installEncryptedAsyncStorage(): void {
     callback?: (error?: Error | null) => void
   ): Promise<void> => {
     try {
+      if (FORBIDDEN_LEGACY_SECRET_KEYS.has(key)) {
+        throw new Error('Refusing to persist forbidden legacy secret key');
+      }
       const existing = await (AsyncStorage as any).getItem(key);
       let merged = value;
       if (existing) {
@@ -160,4 +189,45 @@ export function installEncryptedAsyncStorage(): void {
   };
 
   installed = true;
+}
+
+/**
+ * Proactive startup sweep: ensures zero untouched legacy plaintext entries remain
+ * in `RKStorage` SQLite and permanently deletes any legacy nsec keys.
+ */
+export async function sweepPlaintextAsyncStorage(): Promise<number> {
+  if (Platform.OS !== 'android' || !installed) return 0;
+  const nativeCrypto = NativeModules.KratosCrypto as NativeKratosCrypto | undefined;
+  if (!nativeCrypto?.encrypt || !rawGetAllKeysRef || !rawMultiGetRef || !rawMultiSetRef || !rawMultiRemoveRef) {
+    return 0;
+  }
+
+  try {
+    const keys = await rawGetAllKeysRef();
+    if (!keys.length) return 0;
+
+    const toDelete = keys.filter((k) => FORBIDDEN_LEGACY_SECRET_KEYS.has(k));
+    if (toDelete.length > 0) {
+      await rawMultiRemoveRef(toDelete);
+    }
+
+    const inspectKeys = keys.filter((k) => !FORBIDDEN_LEGACY_SECRET_KEYS.has(k));
+    if (!inspectKeys.length) return 0;
+
+    const rawPairs = await rawMultiGetRef(inspectKeys);
+    const toEncrypt: [string, string][] = [];
+    for (const [k, v] of rawPairs) {
+      if (v !== null && v !== undefined && !v.startsWith(ENVELOPE_PREFIX)) {
+        const enc = await nativeCrypto.encrypt(k, v);
+        toEncrypt.push([k, enc]);
+      }
+    }
+
+    if (toEncrypt.length > 0) {
+      await rawMultiSetRef(toEncrypt);
+    }
+    return toEncrypt.length;
+  } catch {
+    return 0;
+  }
 }

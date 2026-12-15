@@ -1,4 +1,5 @@
 import {
+  applyRoutePrivacyZone,
   computeAltitudeStats,
   computeFitViewport,
   decodePolyline,
@@ -24,6 +25,14 @@ const SAMPLE_ROUTE: RoutePoint[] = [
   { lat: 45.4665, lon: 9.193, alt: 148, ts: 1700000060000 },
   { lat: 45.468, lon: 9.1945, alt: 141, ts: 1700000090000 },
 ];
+
+// ~2.2 km route so 250m start & finish Home Privacy Zone trimming leaves a clean middle segment
+const LONG_ROUTE: RoutePoint[] = Array.from({ length: 24 }, (_, i) => ({
+  lat: 45.4642 + i * 0.0008,
+  lon: 9.19 + i * 0.0004,
+  alt: 120 + i * 5,
+  ts: 1700000000000 + i * 15_000,
+}));
 
 describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
   test('vincentyMeters computes accurate WGS-84 distance', () => {
@@ -81,7 +90,7 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
     expect(inferTerrain('trail_running', 10000, 200)).toBe('trail');
   });
 
-  test('includeRouteMap=true emits polyline/geohash on 1301 and builds kind 33301 GeoJSON map', () => {
+  test('includeRouteMap=true applies 250m Home Privacy Zone by default and builds trimmed kind 33301 GeoJSON map', () => {
     const workout: PublishableWorkout = {
       id: 'kratos_run_42',
       userId: 'npub1test',
@@ -98,14 +107,15 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
       altitudeMin: 120,
       altitudeMax: 540,
       terrain: 'mountain',
-      routePoints: SAMPLE_ROUTE,
+      routePoints: LONG_ROUTE,
       includeRouteMap: true,
     };
 
     const note1301 = buildRun1301(workout, '2.0.0');
     const tagMap = new Map(note1301.tags.map((t) => [t[0], t.slice(1)]));
     expect(tagMap.get('polyline')?.[0]).toBeTruthy();
-    expect(tagMap.get('g')?.[0]).toHaveLength(6);
+    // Privacy Zone ON by default -> coarse precision-5 geohash (~4.9 km)
+    expect(tagMap.get('g')?.[0]).toHaveLength(5);
     expect(tagMap.get('bounds')).toHaveLength(4);
     expect(tagMap.get('terrain')).toEqual(['mountain']);
     expect(tagMap.get('altitude_min')).toEqual(['120', 'm']);
@@ -118,11 +128,48 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
     expect(geo.type).toBe('Feature');
     expect(geo.geometry.type).toBe('LineString');
     expect(geo.geometry.coordinates.length).toBeGreaterThanOrEqual(2);
+    // Home start & finish coordinates MUST be trimmed off (>= 250m away from raw endpoints)
+    const firstPub = geo.geometry.coordinates[0];
+    const lastPub = geo.geometry.coordinates[geo.geometry.coordinates.length - 1];
+    expect(vincentyMeters(LONG_ROUTE[0].lat, LONG_ROUTE[0].lon, firstPub[1], firstPub[0])).toBeGreaterThanOrEqual(240);
+    expect(
+      vincentyMeters(
+        LONG_ROUTE[LONG_ROUTE.length - 1].lat,
+        LONG_ROUTE[LONG_ROUTE.length - 1].lon,
+        lastPub[1],
+        lastPub[0]
+      )
+    ).toBeGreaterThanOrEqual(240);
     expect(geo.properties.terrain).toBe('mountain');
     expect(geo.properties.calories).toBe(640);
   });
 
-  test('includeRouteMap=false strips ALL coordinates and skips kind 33301 completely', () => {
+  test('Home Privacy Zone refuses to expose endpoints on short routes (< 550m)', () => {
+    const trimmedShort = applyRoutePrivacyZone(SAMPLE_ROUTE, 250);
+    expect(trimmedShort).toEqual([]);
+
+    const shortWorkout: PublishableWorkout = {
+      id: 'kratos_short_home_run',
+      userId: 'npub1test',
+      type: 'running',
+      startTime: '2026-12-15T10:00:00Z',
+      endTime: '2026-12-15T10:05:00Z',
+      duration: 300,
+      distance: 450,
+      calories: 40,
+      source: 'gps_tracker',
+      syncedAt: '2026-12-15T10:05:00Z',
+      routePoints: SAMPLE_ROUTE,
+      includeRouteMap: true,
+    };
+    const note = buildRun1301(shortWorkout, '2.0.0');
+    const tagNames = new Set(note.tags.map((t) => t[0]));
+    expect(tagNames.has('polyline')).toBe(false);
+    expect(tagNames.has('g')).toBe(false);
+    expect(buildRouteMapEvent33301(shortWorkout, 'evt1', '2.0.0')).toBeNull();
+  });
+
+  test('includeRouteMap=false strips ALL coordinates, absolute altitude ASL, and skips kind 33301 completely', () => {
     const workout: PublishableWorkout = {
       id: 'kratos_run_private',
       userId: 'npub1test',
@@ -139,7 +186,7 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
       altitudeMin: 110,
       altitudeMax: 155,
       terrain: 'rolling',
-      routePoints: SAMPLE_ROUTE,
+      routePoints: LONG_ROUTE,
       includeRouteMap: false,
     };
 
@@ -148,9 +195,12 @@ describe('Kratos 2D Route Geometry & Privacy Nostr Publishing', () => {
     expect(tagNames.has('distance')).toBe(true);
     expect(tagNames.has('terrain')).toBe(true);
     expect(tagNames.has('calories')).toBe(true);
+    expect(tagNames.has('elevation_gain')).toBe(true);
     expect(tagNames.has('polyline')).toBe(false);
     expect(tagNames.has('g')).toBe(false);
     expect(tagNames.has('bounds')).toBe(false);
+    expect(tagNames.has('altitude_min')).toBe(false);
+    expect(tagNames.has('altitude_max')).toBe(false);
 
     const mapEvent = buildRouteMapEvent33301(workout, 'evt1301id', '2.0.0');
     expect(mapEvent).toBeNull();

@@ -230,7 +230,7 @@ export class BackupService {
         const hash = hashString(JSON.stringify(chunkPayload));
         if (hashes[dTag] === hash) continue;
         const chunkContent = await this.encryptPayload(chunkPayload, signer);
-        const chunkEvent = await this.createBackupEvent(chunkContent, pubkey, signer, dTag, chunks[i]);
+        const chunkEvent = await this.createBackupEvent(chunkContent, pubkey, signer, dTag);
         if ((await this.publishToRelays(chunkEvent)).length === 0) {
           throw new Error(`Failed to publish backup chunk ${i + 1} of ${chunks.length}`);
         }
@@ -240,10 +240,9 @@ export class BackupService {
       console.log(`[BackupService] ${chunks.length} workout chunk(s) up to date`);
 
       const mainContent = await this.encryptPayload({ ...payload, workouts: [] }, signer);
+      // Zero-metadata relay tags: omit workout/habit/journal counts and date ranges
       const mainTags = [['chunks', String(chunks.length)]];
-      if (payload.habits && payload.habits.length > 0) mainTags.push(['habit_count', String(payload.habits.length)]);
-      if (payload.journal && payload.journal.length > 0) mainTags.push(['journal_count', String(payload.journal.length)]);
-      event = await this.createBackupEvent(mainContent, pubkey, signer, BACKUP_D_TAG, payload.workouts, mainTags);
+      event = await this.createBackupEvent(mainContent, pubkey, signer, BACKUP_D_TAG, mainTags);
       relaysPublished = await this.publishToRelays(event);
       console.log(`[BackupService] Published to ${relaysPublished.length} relays:`, relaysPublished);
     } catch (backupError) {
@@ -363,14 +362,13 @@ export class BackupService {
   }
 
   /**
-   * Create a kind 30078 backup event — the main event or one workout chunk
+   * Create a kind 30078 backup event — minimal protocol tags only (zero plaintext behavioral metadata).
    */
   private async createBackupEvent(
     encryptedContent: string,
     pubkey: string,
     signer: NDKSigner,
     dTag: string,
-    workouts: LocalWorkout[],
     extraTags: string[][] = []
   ): Promise<NDKEvent> {
     const ndk = await GlobalNDKService.getInstance();
@@ -381,24 +379,15 @@ export class BackupService {
     event.content = encryptedContent;
     event.created_at = Math.floor(Date.now() / 1000);
 
-    // Tags (metadata visible to relays, content is encrypted)
+    // Minimal protocol tags only — never leak workout counts, activity date ranges, or habits in plaintext
     event.tags = [
-      ['d', dTag], // Replaceable identifier
-      ['client', 'Kratos', Constants.expoConfig?.version || '2.0.0'],
+      ['d', dTag],
       ['encrypted', 'nip44'],
-      ['compression', 'gzip'], // Content is gzip compressed before encryption
+      ['compression', 'gzip'],
       ['backup_version', String(BACKUP_VERSION)],
-      ['workout_count', String(workouts.length)],
       ...extraTags,
     ];
 
-    if (workouts.length > 0) {
-      const sorted = workouts.map((w) => w.startTime).sort();
-      event.tags.push(['date_range', sorted[0].split('T')[0], sorted[sorted.length - 1].split('T')[0]]);
-    }
-
-    // Sign the event via UnifiedSigningService signer
-    // Routes through Amber for Amber users, NDK crypto for nsec users
     await event.sign(signer);
 
     return event;

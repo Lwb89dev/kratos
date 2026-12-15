@@ -420,6 +420,59 @@ export function computeAltitudeStats(points: RoutePoint[], maxSamples = 48): Alt
 }
 
 /**
+ * Default anti-doxxing home/finish privacy zone radius (meters trimmed off both ends).
+ */
+export const DEFAULT_PRIVACY_ZONE_METERS = 250;
+
+/**
+ * Trim the start and finish of a recorded GPS route by `trimMeters` on each end,
+ * coarsen coordinate precision to 4 decimal places (~11m), and strip per-point
+ * timestamps/speed/accuracy so publishing a map cannot pinpoint the user's home,
+ * workplace, or exact arrival time at street corners.
+ *
+ * Returns an empty array if the route is too short to safely trim both ends.
+ */
+export function applyRoutePrivacyZone(
+  points: RoutePoint[],
+  trimMeters = DEFAULT_PRIVACY_ZONE_METERS
+): RoutePoint[] {
+  if (!points || points.length < 2) return [];
+  const safeTrim = Math.max(0, Math.min(2000, trimMeters));
+
+  // Build cumulative distance table along the route
+  const cumDist: number[] = new Array(points.length).fill(0);
+  for (let i = 1; i < points.length; i++) {
+    cumDist[i] =
+      cumDist[i - 1] +
+      vincentyMeters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon);
+  }
+  const totalDist = cumDist[points.length - 1];
+
+  if (safeTrim > 0 && totalDist <= safeTrim * 2 + 50) {
+    // Route is too short to trim start & finish safely without leaking home endpoints
+    return [];
+  }
+
+  const startCutoff = safeTrim;
+  const endCutoff = totalDist - safeTrim;
+
+  const trimmed: RoutePoint[] = [];
+  for (let i = 0; i < points.length; i++) {
+    if (cumDist[i] >= startCutoff && cumDist[i] <= endCutoff) {
+      const p = points[i];
+      trimmed.push({
+        lat: Number(p.lat.toFixed(4)),
+        lon: Number(p.lon.toFixed(4)),
+        alt: p.alt !== undefined && Number.isFinite(p.alt) ? Math.round(p.alt) : undefined,
+        ts: 0,
+      });
+    }
+  }
+
+  return trimmed.length >= 2 ? trimmed : [];
+}
+
+/**
  * Infer workout terrain profile from elevation gain per km and movement discipline.
  */
 export function inferTerrain(

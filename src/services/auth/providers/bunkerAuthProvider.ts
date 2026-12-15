@@ -14,7 +14,7 @@ import type { AuthResult, User } from '../../../types';
 import { GlobalNDKService } from '../../nostr/GlobalNDKService';
 import { DirectNostrProfileService } from '../../user/directNostrProfileService';
 import { encryptedVaultService } from '../../native/EncryptedVaultService';
-import { isValidHex64, validateBunkerUri } from '../../../utils/security';
+import { isSafeRelayWssUrl, isValidHex64, validateBunkerUri } from '../../../utils/security';
 
 export const BUNKER_VAULT_KEY = 'kratos_bunker_session_v1';
 const BUNKER_CONNECT_TIMEOUT_MS = 30_000;
@@ -166,12 +166,22 @@ export class BunkerAuthProvider {
     }
 
     const session = await encryptedVaultService.readJson<StoredBunkerSession>(BUNKER_VAULT_KEY);
-    if (!session?.payload || !Array.isArray(session.relays) || session.relays.length === 0) {
+    if (
+      !session?.payload ||
+      !isValidHex64(session.userPubkey) ||
+      !Array.isArray(session.relays) ||
+      session.relays.length === 0
+    ) {
+      return null;
+    }
+
+    const validatedRelays = session.relays.filter((r) => isSafeRelayWssUrl(r));
+    if (validatedRelays.length === 0) {
       return null;
     }
 
     const bunkerNdk = new NDK({
-      explicitRelayUrls: session.relays,
+      explicitRelayUrls: validatedRelays,
       autoConnectUserRelays: false,
       enableOutboxModel: false,
     });

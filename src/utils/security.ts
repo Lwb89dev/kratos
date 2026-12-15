@@ -216,14 +216,19 @@ export function isValidSignatureHex(val: unknown): val is string {
 }
 
 /**
- * Scrub sensitive secrets/tokens before writing diagnostic warnings/errors.
+ * Scrub sensitive secrets, ciphertexts, Nostr keys, and GPS coordinates
+ * before writing diagnostic warnings/errors to logcat.
  */
 export function scrubSensitiveLogString(input: string): string {
   return input
     .replace(/nsec1[0-9a-z]{20,}/gi, '[REDACTED_NSEC]')
+    .replace(/npub1[0-9a-z]{20,}/gi, '[REDACTED_NPUB]')
+    .replace(/kgcm1:[A-Za-z0-9+/=_-]+/g, 'kgcm1:[REDACTED]')
     .replace(/bunker:\/\/[^\s"'`]+/gi, 'bunker://[REDACTED]')
     .replace(/nostr\+walletconnect:\/\/[^\s"'`]+/gi, 'nwc://[REDACTED]')
-    .replace(/secret=[A-Za-z0-9._~%-]+/gi, 'secret=[REDACTED]');
+    .replace(/secret=[A-Za-z0-9._~%-]+/gi, 'secret=[REDACTED]')
+    .replace(/("(?:lat|latitude|lon|lng|longitude)"\s*:\s*)-?\d+(?:\.\d+)?/gi, '$1[REDACTED_COORD]')
+    .replace(/\b((?:lat|latitude|lon|lng|longitude)\s*[=:]\s*)-?\d+(?:\.\d+)?/gi, '$1[REDACTED_COORD]');
 }
 
 /**

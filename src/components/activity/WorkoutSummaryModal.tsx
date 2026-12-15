@@ -91,8 +91,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
 }) => {
   const { isMetric, paceLabel, speedLabel } = useUnitPreference();
   const hasRoute = (workout.routePoints?.length ?? 0) >= 2;
-  // Privacy-by-Default: GPS route map sharing starts OFF so a rushed tap never doxxes location
+  // Privacy-by-Default: GPS route map sharing starts OFF & Home Privacy Zone (250m trim) starts ON
   const [includeRouteMap, setIncludeRouteMap] = useState<boolean>(false);
+  const [privacyZoneEnabled, setPrivacyZoneEnabled] = useState<boolean>(true);
   const [showPublishPreview, setShowPublishPreview] = useState<boolean>(false);
   const [terrain, setTerrain] = useState<TerrainType>(
     workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
@@ -103,6 +104,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
 
   useEffect(() => {
     setIncludeRouteMap(false);
+    setPrivacyZoneEnabled(true);
     setShowPublishPreview(false);
     setTerrain(
       workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
@@ -156,6 +158,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
       // Privacy guard: strip coordinates entirely when user toggles route map OFF
       routePoints: includeRouteMap ? workout.routePoints : undefined,
       includeRouteMap: includeRouteMap && hasRoute,
+      privacyZoneEnabled,
       speed: workout.speed,
       maxSpeed: workout.maxSpeed,
       unitSystem: isMetric ? 'metric' : 'imperial',
@@ -193,7 +196,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     }
     publishingRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workout, includeRouteMap, hasRoute, terrain]);
+  }, [workout, includeRouteMap, privacyZoneEnabled, hasRoute, terrain]);
 
   // Check if already published; never auto-publish a route map without user toggling/confirming
   useEffect(() => {
@@ -288,7 +291,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.scrollContent}
             >
-              {/* Recorded 2D Route Map Preview */}
+              {/* Recorded 2D Route Map Preview (Zero external tile requests while map is private!) */}
               {hasRoute && (
                 <View style={styles.mapContainer}>
                   <Kratos2DMap
@@ -298,6 +301,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                     accentColor={activityConfig.accentColor}
                     distanceLabel={formatDistance(workout.distance)}
                     showZoomControls={false}
+                    stealthOffline={!includeRouteMap}
                   />
                   {!includeRouteMap && (
                     <View style={styles.privacyMapMask}>
@@ -497,6 +501,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           }}
           includeRouteMap={includeRouteMap}
           onToggleRouteMap={setIncludeRouteMap}
+          privacyZoneEnabled={privacyZoneEnabled}
+          onTogglePrivacyZone={setPrivacyZoneEnabled}
           isPublishing={publishState === 'publishing'}
           onCancel={() => setShowPublishPreview(false)}
           onConfirmPublish={publish}

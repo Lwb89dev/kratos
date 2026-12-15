@@ -103,6 +103,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
     try {
       const result = await signInWithBunker(check.data.normalizedUri);
       if (result.success) {
+        // Immediately wipe bunker://...&secret= URI from React component state
+        setBunkerInput('');
         setStatusMessage('Bunker paired! Decrypting vault...');
       } else {
         setStatusMessage('');
@@ -276,6 +278,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
                   placeholderTextColor={theme.colors.textDark}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="off"
+                  importantForAutofill="no"
+                  spellCheck={false}
+                  textContentType="none"
                   multiline={true}
                   numberOfLines={3}
                   editable={!isLoading}

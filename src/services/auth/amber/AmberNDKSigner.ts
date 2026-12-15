@@ -8,7 +8,7 @@ import { NDKSigner, NDKUser, NostrEvent, nip19 } from '@nostr-dev-kit/ndk';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { isValidSignatureHex } from '../../../utils/security';
+import { isValidHex64, isValidSignatureHex, safeJsonParse } from '../../../utils/security';
 
 const AMBER_PACKAGE = 'com.greenart7c3.nostrsigner';
 
@@ -285,16 +285,21 @@ export class AmberNDKSigner implements NDKSigner {
           result.extra?.result || // Result field
           result.data; // Fallback: data as plain string
 
-        // If result.extra.event exists, try to parse it
-        let signedEvent = null;
+        // If result.extra.event exists, parse safely & verify pubkey match
+        let signedEvent: { id?: string; sig?: string; pubkey?: string } | null = null;
         if (result.extra?.event) {
-          try {
-            signedEvent =
-              typeof result.extra.event === 'string'
-                ? JSON.parse(result.extra.event)
-                : result.extra.event;
-          } catch (e) {
-            console.warn('[Amber] Failed to parse event:', e);
+          signedEvent =
+            typeof result.extra.event === 'string'
+              ? safeJsonParse<{ id?: string; sig?: string; pubkey?: string }>(
+                  result.extra.event,
+                  262_144
+                )
+              : result.extra.event;
+          if (
+            signedEvent?.pubkey &&
+            signedEvent.pubkey.toLowerCase() !== this._pubkey!.toLowerCase()
+          ) {
+            throw new Error('Amber signed event pubkey mismatch');
           }
         }
 
@@ -372,23 +377,26 @@ export class AmberNDKSigner implements NDKSigner {
    * decrypt implementations below.
    */
   async encryptionEnabled(scheme?: 'nip04' | 'nip44'): Promise<('nip04' | 'nip44')[]> {
-    const supported: ('nip04' | 'nip44')[] = ['nip04', 'nip44'];
-    if (scheme) {
-      return supported.filter((s) => s === scheme);
+    // Enforce authenticated NIP-44 only (block legacy malleable NIP-04)
+    if (scheme && scheme !== 'nip44') {
+      return [];
     }
-    return supported;
+    return ['nip44'];
   }
 
   async encrypt(recipient: NDKUser | string, value: string, scheme?: string): Promise<string> {
     if (Platform.OS !== 'android') {
       throw new Error('Amber is only available on Android');
     }
+    if (scheme && scheme !== 'nip44') {
+      throw new Error('Legacy NIP-04 encryption is disabled for security; use NIP-44.');
+    }
 
     await this.blockUntilReady();
 
     const recipientPubkey =
       typeof recipient === 'string' ? recipient : recipient.pubkey;
-    const intentType = scheme === 'nip44' ? 'nip44_encrypt' : 'nip04_encrypt';
+    const intentType = 'nip44_encrypt';
     console.log(`[Amber] Encrypting message via Activity Result (${intentType})`);
 
     try {
@@ -449,11 +457,14 @@ export class AmberNDKSigner implements NDKSigner {
     if (Platform.OS !== 'android') {
       throw new Error('Amber is only available on Android');
     }
+    if (scheme && scheme !== 'nip44') {
+      throw new Error('Legacy NIP-04 decryption is disabled for security; use NIP-44.');
+    }
 
     await this.blockUntilReady();
 
     const senderPubkey = typeof sender === 'string' ? sender : sender.pubkey;
-    const intentType = scheme === 'nip44' ? 'nip44_decrypt' : 'nip04_decrypt';
+    const intentType = 'nip44_decrypt';
     console.log(`[Amber] Decrypting message via Activity Result (${intentType})`);
 
     try {
@@ -535,46 +546,31 @@ export class AmberNDKSigner implements NDKSigner {
    * Handles npub decoding and fixes unpadded hex strings from Amber
    */
   private async ensureHexPubkey(pubkey: string): Promise<string> {
-    let hexPubkey = pubkey;
+    let hexPubkey = pubkey.trim();
 
-    // If it's an npub, decode it to hex (using NDK's nip19)
-    if (pubkey.startsWith('npub')) {
+    if (hexPubkey.startsWith('npub1')) {
       try {
-        const decoded = nip19.decode(pubkey);
-        hexPubkey = decoded.data as string;
-        console.log('[Amber] Decoded npub to hex');
+        const decoded = nip19.decode(hexPubkey);
+        if (decoded.type !== 'npub' || typeof decoded.data !== 'string') {
+          throw new Error('Decoded NIP-19 entity is not an npub');
+        }
+        hexPubkey = decoded.data;
       } catch (error) {
         console.error('[Amber] Failed to decode npub:', error);
         throw new Error('Invalid npub format');
       }
     }
 
-    // Ensure hex string is exactly 64 characters (32 bytes)
-    // Amber sometimes returns 63-character hex strings missing leading zero
+    // Amber occasionally omits a single leading zero (63-char hex); reject arbitrary short strings
     if (hexPubkey.length === 63) {
       hexPubkey = '0' + hexPubkey;
-      console.log('[Amber] Padded hex pubkey from 63 to 64 characters');
-    } else if (hexPubkey.length < 64) {
-      // Pad with leading zeros to reach 64 characters
-      hexPubkey = hexPubkey.padStart(64, '0');
-      console.log(
-        `[Amber] Padded hex pubkey from ${pubkey.length} to 64 characters`
-      );
-    } else if (hexPubkey.length > 64) {
-      console.error('[Amber] Invalid pubkey length:', hexPubkey.length);
-      throw new Error(`Invalid pubkey length: ${hexPubkey.length}`);
     }
 
-    // Validate it's valid hex
-    if (!/^[0-9a-fA-F]{64}$/.test(hexPubkey)) {
-      console.error(
-        '[Amber] Invalid hex format:',
-        hexPubkey.slice(0, 20) + '...'
-      );
+    if (!isValidHex64(hexPubkey)) {
       throw new Error('Invalid hex pubkey format');
     }
 
-    return hexPubkey;
+    return hexPubkey.toLowerCase();
   }
 
   /**

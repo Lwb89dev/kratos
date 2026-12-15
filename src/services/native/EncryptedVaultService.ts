@@ -1,9 +1,10 @@
 /**
  * EncryptedVaultService - Hardware-backed AndroidKeyStore AES-256-GCM encrypted local storage.
  *
- * All sensitive local workout telemetry, recorded GPS routes, altitude profiles, and notes
- * are encrypted at rest via `KratosCryptoModule` (AES/GCM/NoPadding, 256-bit Keystore key,
- * random 12-byte IV, AAD bound to storage key) inside `filesDir/kratos_vault/`.
+ * Security Hardening:
+ * - On Android, FAILS CLOSED if `KratosCrypto` native module is unavailable
+ *   (never silently downgrades to unencrypted storage).
+ * - Non-Android fallback exists strictly for offline Jest unit tests.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -15,50 +16,69 @@ interface NativeKratosCryptoModule {
   writeVaultItem(key: string, plaintext: string): Promise<boolean>;
   readVaultItem(key: string): Promise<string | null>;
   deleteVaultItem(key: string): Promise<boolean>;
+  purgeTransientCaches?(): Promise<boolean>;
 }
 
-const NativeCrypto: NativeKratosCryptoModule | undefined = NativeModules.KratosCrypto;
+const NativeCrypto: NativeKratosCryptoModule | undefined = NativeModules?.KratosCrypto;
 
-const FALLBACK_PREFIX = '@kratos_vault_fallback:';
+const TEST_FALLBACK_PREFIX = '@kratos_vault_test:';
 
 class EncryptedVaultService {
   isNativeEncryptionAvailable(): boolean {
     return Platform.OS === 'android' && !!NativeCrypto?.writeVaultItem;
   }
 
-  /**
-   * Persist JSON-serializable data encrypted with AndroidKeyStore AES-256-GCM.
-   */
-  async writeJson<T>(vaultKey: string, data: T): Promise<void> {
-    const serialized = JSON.stringify(data);
-    if (this.isNativeEncryptionAvailable() && NativeCrypto) {
-      await NativeCrypto.writeVaultItem(vaultKey, serialized);
-      return;
+  private assertCryptoAvailable(): NativeKratosCryptoModule | null {
+    if (Platform.OS === 'android') {
+      if (!NativeCrypto?.writeVaultItem || !NativeCrypto?.readVaultItem) {
+        throw new Error(
+          'KratosCrypto AndroidKeyStore vault unavailable — refusing unencrypted storage access'
+        );
+      }
+      return NativeCrypto;
     }
-    // Non-Android / Jest test fallback only
-    await AsyncStorage.setItem(`${FALLBACK_PREFIX}${vaultKey}`, serialized);
+    return null;
   }
 
-  /**
-   * Read and decrypt JSON data from the encrypted vault.
-   */
+  async writeJson<T>(vaultKey: string, data: T): Promise<void> {
+    const serialized = JSON.stringify(data);
+    const native = this.assertCryptoAvailable();
+    if (native) {
+      await native.writeVaultItem(vaultKey, serialized);
+      return;
+    }
+    // Jest / non-Android test environment only
+    await AsyncStorage.setItem(`${TEST_FALLBACK_PREFIX}${vaultKey}`, serialized);
+  }
+
   async readJson<T>(vaultKey: string): Promise<T | null> {
-    if (this.isNativeEncryptionAvailable() && NativeCrypto) {
-      const raw = await NativeCrypto.readVaultItem(vaultKey);
+    const native = this.assertCryptoAvailable();
+    if (native) {
+      const raw = await native.readVaultItem(vaultKey);
       if (!raw) return null;
       return JSON.parse(raw) as T;
     }
-    const raw = await AsyncStorage.getItem(`${FALLBACK_PREFIX}${vaultKey}`);
+    const raw = await AsyncStorage.getItem(`${TEST_FALLBACK_PREFIX}${vaultKey}`);
     if (!raw) return null;
     return JSON.parse(raw) as T;
   }
 
   async deleteItem(vaultKey: string): Promise<void> {
-    if (this.isNativeEncryptionAvailable() && NativeCrypto) {
-      await NativeCrypto.deleteVaultItem(vaultKey);
+    const native = this.assertCryptoAvailable();
+    if (native) {
+      await native.deleteVaultItem(vaultKey);
       return;
     }
-    await AsyncStorage.removeItem(`${FALLBACK_PREFIX}${vaultKey}`);
+    await AsyncStorage.removeItem(`${TEST_FALLBACK_PREFIX}${vaultKey}`);
+  }
+
+  /**
+   * Wipe unencrypted Fresco/OkHttp map-tile and transient HTTP disk caches on Android.
+   */
+  async purgeTransientCaches(): Promise<void> {
+    if (Platform.OS === 'android' && NativeCrypto?.purgeTransientCaches) {
+      await NativeCrypto.purgeTransientCaches().catch(() => {});
+    }
   }
 }
 

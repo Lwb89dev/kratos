@@ -8,6 +8,15 @@ import { GlobalNDKService } from './GlobalNDKService';
 import type { NDKFilter, NDKEvent } from '@nostr-dev-kit/ndk';
 import { nip19 } from '@nostr-dev-kit/ndk';
 import type { NostrEvent } from '@nostr-dev-kit/ndk';
+import {
+  isSafeHttpsUrl,
+  isValidHex64,
+  safeJsonParse,
+  sanitizeText,
+} from '../../utils/security';
+
+const MAX_CACHED_PROFILES = 150;
+const MAX_PROFILE_CONTENT_BYTES = 8192;
 
 export interface NostrProfile {
   name?: string;
@@ -141,29 +150,35 @@ export class NostrProfileService {
    * Parse profile metadata from kind 0 event content
    */
   private parseProfileContent(content: string): Partial<NostrProfile> {
-    try {
-      const parsed = JSON.parse(content);
+    const parsed = safeJsonParse<Record<string, unknown>>(content, MAX_PROFILE_CONTENT_BYTES);
+    if (!parsed || typeof parsed !== 'object') return {};
 
-      // Extract and clean profile fields
-      const profile: Partial<NostrProfile> = {};
+    const profile: Partial<NostrProfile> = {};
 
-      if (parsed.name) profile.name = parsed.name.trim();
-      if (parsed.display_name)
-        profile.display_name = parsed.display_name.trim();
-      if (parsed.displayName) profile.display_name = parsed.displayName.trim(); // Alternative field name
-      if (parsed.about) profile.about = parsed.about.trim();
-      if (parsed.picture) profile.picture = parsed.picture.trim();
-      if (parsed.banner) profile.banner = parsed.banner.trim();
-      if (parsed.nip05) profile.nip05 = parsed.nip05.trim();
-      if (parsed.lud16) profile.lud16 = parsed.lud16.trim();
-      if (parsed.lud06) profile.lud06 = parsed.lud06.trim();
-      if (parsed.website) profile.website = parsed.website.trim();
+    const name = sanitizeText(parsed.name, 64);
+    if (name) profile.name = name;
+    const displayName = sanitizeText(parsed.display_name ?? parsed.displayName, 64);
+    if (displayName) profile.display_name = displayName;
+    const about = sanitizeText(parsed.about, 500);
+    if (about) profile.about = about;
 
-      return profile;
-    } catch (error) {
-      console.error('❌ Failed to parse profile content:', error);
-      return {};
+    if (typeof parsed.picture === 'string' && isSafeHttpsUrl(parsed.picture)) {
+      profile.picture = parsed.picture.trim();
     }
+    if (typeof parsed.banner === 'string' && isSafeHttpsUrl(parsed.banner)) {
+      profile.banner = parsed.banner.trim();
+    }
+    if (typeof parsed.website === 'string' && isSafeHttpsUrl(parsed.website)) {
+      profile.website = parsed.website.trim();
+    }
+    const nip05 = sanitizeText(parsed.nip05, 128);
+    if (nip05) profile.nip05 = nip05;
+    const lud16 = sanitizeText(parsed.lud16, 128);
+    if (lud16) profile.lud16 = lud16;
+    const lud06 = sanitizeText(parsed.lud06, 256);
+    if (lud06) profile.lud06 = lud06;
+
+    return profile;
   }
 
   /**
@@ -189,6 +204,10 @@ export class NostrProfileService {
    * Cache profile data
    */
   private cacheProfile(profile: NostrProfile): void {
+    if (this.cache.size >= MAX_CACHED_PROFILES && !this.cache.has(profile.pubkey)) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey) this.cache.delete(oldestKey);
+    }
     const cacheEntry: ProfileCacheEntry = {
       profile,
       timestamp: Date.now(),
@@ -223,10 +242,13 @@ export class NostrProfileService {
         );
       }
 
+      const expectedPubkey = pubkey.toLowerCase();
+      if (!isValidHex64(expectedPubkey)) return null;
+
       // Query profile events (kind 0) from relays
       const filter: NDKFilter = {
         kinds: [0],
-        authors: [pubkey],
+        authors: [expectedPubkey],
         limit: 10,
       };
 
@@ -234,10 +256,21 @@ export class NostrProfileService {
       const subscription = ndk.subscribe(filter, { closeOnEose: true });
 
       subscription.on('event', (event: NDKEvent) => {
+        if (profileEvents.length >= 10) return;
+        if (event.kind !== 0) return;
+        if (!isValidHex64(event.id) || event.pubkey?.toLowerCase() !== expectedPubkey) return;
+        if (typeof event.content === 'string' && event.content.length > MAX_PROFILE_CONTENT_BYTES) {
+          return;
+        }
+        try {
+          if (event.verifySignature(false) !== true) return;
+        } catch {
+          return;
+        }
         profileEvents.push({
-          id: event.id || '',
-          pubkey: event.pubkey || '',
-          created_at: event.created_at || Math.floor(Date.now() / 1000),
+          id: event.id,
+          pubkey: expectedPubkey,
+          created_at: event.created_at || 0,
           kind: event.kind,
           tags: event.tags || [],
           content: event.content || '',

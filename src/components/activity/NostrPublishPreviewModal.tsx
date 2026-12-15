@@ -23,6 +23,8 @@ import { Kratos2DMap } from '../map/Kratos2DMap';
 import { ThemedSwitch } from '../ui/ThemedSwitch';
 import { getActivityConfig } from '../../config/activities';
 import {
+  applyRoutePrivacyZone,
+  DEFAULT_PRIVACY_ZONE_METERS,
   encodeGeohash,
   TERRAIN_CATALOG,
   type RoutePoint,
@@ -47,6 +49,8 @@ interface NostrPublishPreviewModalProps {
   data: PublishPreviewData | null;
   includeRouteMap: boolean;
   onToggleRouteMap: (next: boolean) => void;
+  privacyZoneEnabled: boolean;
+  onTogglePrivacyZone: (next: boolean) => void;
   isPublishing: boolean;
   onCancel: () => void;
   onConfirmPublish: () => void;
@@ -65,6 +69,8 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
   data,
   includeRouteMap,
   onToggleRouteMap,
+  privacyZoneEnabled,
+  onTogglePrivacyZone,
   isPublishing,
   onCancel,
   onConfirmPublish,
@@ -73,14 +79,23 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
 
   const activity = getActivityConfig(data.activityType);
   const hasRoute = (data.routePoints?.length ?? 0) >= 2;
-  const exposingMap = includeRouteMap && hasRoute;
+  const trimmedRoute =
+    hasRoute && privacyZoneEnabled
+      ? applyRoutePrivacyZone(data.routePoints!, DEFAULT_PRIVACY_ZONE_METERS)
+      : data.routePoints ?? [];
+  const trimmedTooShort = includeRouteMap && hasRoute && privacyZoneEnabled && trimmedRoute.length < 2;
+  const exposingMap = includeRouteMap && hasRoute && trimmedRoute.length >= 2;
 
   const distLabel = data.isMetric
     ? `${(data.distanceMeters / 1000).toFixed(2)} km`
     : `${(data.distanceMeters * 0.000621371).toFixed(2)} mi`;
 
-  const startPt = hasRoute ? data.routePoints![0] : null;
-  const startGeohash = startPt ? encodeGeohash(startPt.lat, startPt.lon, 6) : null;
+  const anchorPt = exposingMap
+    ? trimmedRoute[Math.floor(trimmedRoute.length / 2)] || trimmedRoute[0]
+    : null;
+  const previewGeohash = anchorPt
+    ? encodeGeohash(anchorPt.lat, anchorPt.lon, privacyZoneEnabled ? 5 : 6)
+    : null;
   const postText =
     data.notes?.trim() ||
     `Tracked ${distLabel} ${activity.label.toLowerCase()} with Kratos`;
@@ -110,21 +125,32 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
               <View style={styles.dangerBanner}>
                 <View style={styles.dangerHeader}>
                   <Ionicons name="location" size={18} color="#FCA5A5" />
-                  <Text style={styles.dangerTitle}>LOCATION EXPOSURE — DOXXING RISK</Text>
+                  <Text style={styles.dangerTitle}>
+                    {privacyZoneEnabled
+                      ? 'PUBLIC ROUTE — 250m HOME PRIVACY ZONE ON'
+                      : 'EXACT START/FINISH EXPOSURE — HIGH DOXXING RISK'}
+                  </Text>
                 </View>
                 <Text style={styles.dangerText}>
-                  Your exact GPS route, bounding box, and geohash ({startGeohash}) will be
-                  broadcast PUBLICLY to Nostr relays (kind 1301 + kind 33301). Anyone can inspect
-                  where you started and finished (e.g. your home or workplace), and relays cannot
-                  reliably delete published events.
+                  {privacyZoneEnabled
+                    ? `Your trimmed GPS route (first & last ${DEFAULT_PRIVACY_ZONE_METERS}m stripped, ~11m grid, coarse geohash ${previewGeohash}) will be broadcast PUBLICLY to Nostr relays (kind 1301 + 33301). Relays cannot reliably delete published events.`
+                    : `Privacy Zone is OFF: your EXACT starting and finishing coordinates (e.g. home/work) and geohash (${previewGeohash}) will be broadcast PUBLICLY to Nostr relays and cannot be deleted.`}
+                </Text>
+              </View>
+            ) : trimmedTooShort ? (
+              <View style={styles.safeBanner}>
+                <Ionicons name="shield-checkmark" size={18} color="#4ADE80" />
+                <Text style={styles.safeText}>
+                  Home Privacy Zone Protected — Route is shorter than {DEFAULT_PRIVACY_ZONE_METERS * 2}m,
+                  so the map was stripped automatically to prevent leaking your start/finish address.
                 </Text>
               </View>
             ) : (
               <View style={styles.safeBanner}>
                 <Ionicons name="shield-checkmark" size={18} color="#4ADE80" />
                 <Text style={styles.safeText}>
-                  Location Private — Zero GPS coordinates, polyline, or geohash will be published.
-                  Only workout metrics leave your device.
+                  Location Private — Zero GPS coordinates, polyline, altitude ASL, or geohash will be
+                  published. Only workout metrics leave your device.
                 </Text>
               </View>
             )}
@@ -142,20 +168,22 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
 
               <Text style={styles.postBody}>{postText}</Text>
 
-              {/* Visible Map Preview inside the public post so user unmistakably sees what leaks */}
-              {exposingMap && data.routePoints && (
+              {/* Visible Map Preview of the EXACT public polyline that leaves the device */}
+              {exposingMap && trimmedRoute.length >= 2 && (
                 <View style={styles.mapPreviewWrap}>
                   <Kratos2DMap
                     mode="summary"
-                    points={data.routePoints}
+                    points={trimmedRoute}
                     height={165}
-                    accentColor="#EF4444"
+                    accentColor={privacyZoneEnabled ? '#F97316' : '#EF4444'}
                     distanceLabel={distLabel}
                     showZoomControls={false}
                   />
                   <View style={styles.exposedStamp}>
                     <Ionicons name="globe-outline" size={11} color="#FEF2F2" />
-                    <Text style={styles.exposedStampText}>PUBLIC MAP VISIBLE TO EVERYONE</Text>
+                    <Text style={styles.exposedStampText}>
+                      {privacyZoneEnabled ? 'PUBLIC MAP (250m TRIMMED)' : 'PUBLIC MAP (EXACT ENDPOINTS)'}
+                    </Text>
                   </View>
                 </View>
               )}
@@ -185,9 +213,9 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
                     <Text style={styles.tagPillText}>{Math.round(data.calories)} kcal</Text>
                   </View>
                 )}
-                {exposingMap && startGeohash && (
+                {exposingMap && previewGeohash && (
                   <View style={[styles.tagPill, styles.tagPillDanger]}>
-                    <Text style={styles.tagPillDangerText}>geohash: {startGeohash}</Text>
+                    <Text style={styles.tagPillDangerText}>geohash: {previewGeohash}</Text>
                   </View>
                 )}
               </View>
@@ -199,7 +227,7 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
                 <View style={{ flex: 1 }}>
                   <Text style={styles.toggleTitle}>Share GPS Map Publicly</Text>
                   <Text style={styles.toggleSub}>
-                    {exposingMap
+                    {includeRouteMap
                       ? 'Turn OFF to strip map & publish distance/stats only'
                       : 'Currently stripped — your route stays encrypted locally only'}
                   </Text>
@@ -207,6 +235,25 @@ export const NostrPublishPreviewModal: React.FC<NostrPublishPreviewModalProps> =
                 <ThemedSwitch
                   value={includeRouteMap}
                   onValueChange={onToggleRouteMap}
+                  disabled={isPublishing}
+                />
+              </View>
+            )}
+
+            {/* Home/Finish Anti-Doxxing Privacy Zone Toggle (ON by default when sharing map) */}
+            {hasRoute && includeRouteMap && (
+              <View style={styles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.toggleTitle}>Home Privacy Zone (Trim 250m)</Text>
+                  <Text style={styles.toggleSub}>
+                    {privacyZoneEnabled
+                      ? 'Hides first & last 250m + coarsens coords (~11m) & geohash (~5km)'
+                      : 'OFF — publishes exact start/finish address coordinates!'}
+                  </Text>
+                </View>
+                <ThemedSwitch
+                  value={privacyZoneEnabled}
+                  onValueChange={onTogglePrivacyZone}
                   disabled={isPublishing}
                 />
               </View>

@@ -20,7 +20,9 @@ import {
   ScrollView,
   TouchableOpacity,
   InteractionManager,
+  AppState,
 } from 'react-native';
+import { encryptedVaultService } from '../../services/native/EncryptedVaultService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -149,7 +151,8 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       .catch(() => {});
   }, []);
 
-  // Roadstr-style cold-start GNSS warm-up while idle so GPS locks before the user presses Start
+  // Roadstr-style cold-start GNSS warm-up while idle & in foreground only.
+  // Immediately kills GNSS warmup + wipes live GPS fix & tile cache if app backgrounds while idle.
   useEffect(() => {
     if (isTracking) return;
     const unsub = aospLocationService.subscribeWarmup((snap) => {
@@ -164,8 +167,21 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
       }
     });
     aospLocationService.startWarmup().catch(() => {});
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (isTrackingRef.current) return;
+      if (nextState !== 'active') {
+        aospLocationService.stopWarmupImmediately().catch(() => {});
+        setLiveCursor(null);
+        encryptedVaultService.purgeTransientCaches().catch(() => {});
+      } else {
+        aospLocationService.startWarmup().catch(() => {});
+      }
+    });
+
     return () => {
       unsub();
+      appStateSub.remove();
       if (!isTrackingRef.current) {
         aospLocationService.stopWarmup().catch(() => {});
       }

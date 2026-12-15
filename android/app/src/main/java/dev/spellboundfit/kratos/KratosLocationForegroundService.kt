@@ -257,6 +257,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
       .setOnlyAlertOnce(true)
       .setSilent(true)
       .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .apply {
@@ -273,11 +274,36 @@ class KratosLocationForegroundService : Service(), LocationListener {
     return fine || coarse
   }
 
+  private fun isMockLocation(location: Location): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      location.isMock
+    } else {
+      @Suppress("DEPRECATION")
+      location.isFromMockProvider
+    }
+  }
+
+  private fun debugLogI(msg: String) {
+    if (BuildConfig.DEBUG) Log.i(TAG, msg)
+  }
+
+  private fun debugLogW(msg: String, tr: Throwable? = null) {
+    if (BuildConfig.DEBUG) {
+      if (tr != null) Log.w(TAG, msg, tr) else Log.w(TAG, msg)
+    }
+  }
+
+  private fun debugLogE(msg: String, tr: Throwable? = null) {
+    if (BuildConfig.DEBUG) {
+      if (tr != null) Log.e(TAG, msg, tr) else Log.e(TAG, msg)
+    }
+  }
+
   @SuppressLint("MissingPermission")
   private fun startLocationUpdates(minTimeMs: Long, minDistanceM: Float) {
     val lm = locationManager ?: return
     if (!hasLocationPermission()) {
-      Log.e(TAG, "Cannot start AOSP GPS updates: missing location permission")
+      debugLogE("Cannot start AOSP GPS updates: missing location permission")
       return
     }
     if (listening) {
@@ -294,7 +320,8 @@ class KratosLocationForegroundService : Service(), LocationListener {
 
     var registeredAny = false
 
-    // Primary: pure hardware GNSS via AOSP GPS_PROVIDER with zero-batching API 31+ request
+    // Strict hardware GNSS only via AOSP GPS_PROVIDER (zero NETWORK_PROVIDER / FUSED_PROVIDER
+    // Wi-Fi or cell-tower location reporting)
     try {
       if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -316,36 +343,12 @@ class KratosLocationForegroundService : Service(), LocationListener {
         }
         registeredAny = true
         requestInitialFreshFix(lm)
-        Log.i(TAG, "Subscribed to AOSP GPS_PROVIDER (${minTimeMs}ms, ${minDistanceM}m, zero-batching)")
+        debugLogI("Subscribed to hardware AOSP GPS_PROVIDER (${minTimeMs}ms, ${minDistanceM}m)")
       }
     } catch (e: SecurityException) {
-      Log.e(TAG, "SecurityException subscribing to GPS_PROVIDER", e)
+      debugLogE("SecurityException subscribing to GPS_PROVIDER", e)
     } catch (e: IllegalArgumentException) {
-      Log.w(TAG, "GPS_PROVIDER unavailable on device", e)
-    }
-
-    // Secondary fallback only if hardware GPS is disabled: AOSP FUSED_PROVIDER (API 31+) or NETWORK_PROVIDER
-    if (!registeredAny) {
-      val fallbackProvider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        LocationManager.FUSED_PROVIDER
-      } else {
-        LocationManager.NETWORK_PROVIDER
-      }
-      try {
-        if (lm.allProviders.contains(fallbackProvider)) {
-          lm.requestLocationUpdates(
-            fallbackProvider,
-            minTimeMs,
-            minDistanceM,
-            this,
-            Looper.getMainLooper(),
-          )
-          registeredAny = true
-          Log.i(TAG, "Subscribed to fallback AOSP provider: $fallbackProvider")
-        }
-      } catch (e: Exception) {
-        Log.e(TAG, "Failed to subscribe to fallback provider $fallbackProvider", e)
-      }
+      debugLogW("GPS_PROVIDER unavailable on device", e)
     }
 
     listening = registeredAny
@@ -361,7 +364,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
       lm.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, mainExecutor) { loc ->
         if (initialFixSignal !== signal || !listening) return@getCurrentLocation
         initialFixSignal = null
-        if (loc == null) return@getCurrentLocation
+        if (loc == null || isMockLocation(loc)) return@getCurrentLocation
         val ageNanos = SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos
         if (ageNanos in 0L..MAX_INITIAL_FIX_AGE_NANOS) {
           KratosLocationBus.publish(loc)
@@ -385,7 +388,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
         acquire(WAKELOCK_TIMEOUT_MS)
       }
     } catch (e: Exception) {
-      Log.w(TAG, "Could not acquire partial wakelock", e)
+      debugLogW("Could not acquire partial wakelock", e)
     }
   }
 
@@ -402,6 +405,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
 
   private fun stopTrackingInternal() {
     KratosLocationBus.isRunning.set(false)
+    KratosLocationBus.clear()
     cancelInitialFixRequest()
     try {
       if (listening) {
@@ -418,6 +422,7 @@ class KratosLocationForegroundService : Service(), LocationListener {
   }
 
   override fun onLocationChanged(location: Location) {
+    if (isMockLocation(location)) return
     cancelInitialFixRequest()
     KratosLocationBus.publish(location)
   }
@@ -425,7 +430,9 @@ class KratosLocationForegroundService : Service(), LocationListener {
   override fun onLocationChanged(locations: MutableList<Location>) {
     cancelInitialFixRequest()
     for (loc in locations) {
-      KratosLocationBus.publish(loc)
+      if (!isMockLocation(loc)) {
+        KratosLocationBus.publish(loc)
+      }
     }
   }
 
@@ -433,11 +440,11 @@ class KratosLocationForegroundService : Service(), LocationListener {
   override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
 
   override fun onProviderEnabled(provider: String) {
-    Log.i(TAG, "Location provider enabled: $provider")
+    debugLogI("Location provider enabled: $provider")
   }
 
   override fun onProviderDisabled(provider: String) {
-    Log.w(TAG, "Location provider disabled: $provider")
+    debugLogW("Location provider disabled: $provider")
   }
 
   override fun onDestroy() {

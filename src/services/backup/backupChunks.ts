@@ -16,6 +16,7 @@
 import pako from 'pako';
 import type { NDKEvent, NDKFilter } from '@nostr-dev-kit/ndk';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
+import { isValidHex64 } from '../../utils/security';
 
 export const BACKUP_EVENT_KIND = 30078;
 export const BACKUP_D_TAG = 'runstr-workout-backup';
@@ -23,7 +24,43 @@ export const BACKUP_D_TAG = 'runstr-workout-backup';
 export const CHUNKED_BACKUP_VERSION = 2;
 /** NIP-44 caps plaintext at 65535 bytes; base64 adds 4/3, so ~49KB compressed. */
 export const MAX_COMPRESSED_BYTES = 49000;
+/** Hard cap on backup chunk count to prevent relay-forged OOM allocation attacks. */
+export const MAX_BACKUP_CHUNKS = 200;
+export const MAX_DECOMPRESSED_BACKUP_BYTES = 2 * 1024 * 1024; // 2 MB zip-bomb defense cap
 const WORKOUTS_PER_CHUNK = 100;
+
+/**
+ * Zip-bomb-safe streaming gzip decompression.
+ * Aborts immediately if inflated output exceeds `maxBytes`.
+ */
+export function safeGunzipToString(
+  compressedBytes: Uint8Array,
+  maxBytes: number = MAX_DECOMPRESSED_BACKUP_BYTES
+): string {
+  const inflator = new pako.Inflate({ to: 'string' });
+  let totalChars = 0;
+  const parts: string[] = [];
+
+  inflator.onData = (chunk: pako.Data) => {
+    const str =
+      typeof chunk === 'string'
+        ? chunk
+        : new TextDecoder().decode(
+            chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk
+          );
+    totalChars += str.length;
+    if (totalChars > maxBytes) {
+      throw new Error(`Decompressed backup exceeded safety limit (${maxBytes} bytes)`);
+    }
+    parts.push(str);
+  };
+
+  inflator.push(compressedBytes, true);
+  if (inflator.err) {
+    throw new Error(inflator.msg || 'Invalid gzip stream');
+  }
+  return parts.join('');
+}
 
 export interface WorkoutChunkPayload {
   version: number;
@@ -68,13 +105,15 @@ export function hashString(input: string): string {
   return `${input.length}:${(hash >>> 0).toString(16)}`;
 }
 
-export const getChunkCount = (event: NDKEvent): number =>
-  parseInt(event.tags.find((t) => t[0] === 'chunks')?.[1] || '0', 10);
+export const getChunkCount = (event: NDKEvent): number => {
+  const raw = parseInt(event.tags.find((t) => t[0] === 'chunks')?.[1] || '0', 10);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(raw, MAX_BACKUP_CHUNKS);
+};
 
 /**
- * Fetch and decrypt every chunk listed by the main backup event.
- * Throws if any chunk is missing or undecryptable — a partial restore would
- * look complete, so the caller should surface the error instead.
+ * Fetch, verify signature/author, and decrypt every chunk listed by the main backup event.
+ * Throws if any chunk is missing, forged, or undecryptable.
  */
 export async function fetchChunkWorkouts(
   ndk: { fetchEvents: (filter: NDKFilter) => Promise<Set<NDKEvent>> },
@@ -82,17 +121,25 @@ export async function fetchChunkWorkouts(
   count: number,
   decrypt: (event: NDKEvent) => Promise<WorkoutChunkPayload>
 ): Promise<LocalWorkout[]> {
-  if (count <= 0) return [];
-  const dTags = Array.from({ length: count }, (_, i) => chunkDTag(i));
+  const safeCount = Math.min(Math.max(0, Math.trunc(count)), MAX_BACKUP_CHUNKS);
+  if (safeCount <= 0) return [];
+  const expectedPubkey = pubkey.toLowerCase();
+  const dTags = Array.from({ length: safeCount }, (_, i) => chunkDTag(i));
   const events = await ndk.fetchEvents({
     kinds: [BACKUP_EVENT_KIND],
-    authors: [pubkey],
+    authors: [expectedPubkey],
     '#d': dTags,
   });
 
-  // Newest event per d tag (relays may return replaced versions)
+  // Newest verified event per d tag (reject forged pubkeys / invalid signatures)
   const latest = new Map<string, NDKEvent>();
   for (const event of events) {
+    if (!isValidHex64(event.id) || event.pubkey?.toLowerCase() !== expectedPubkey) continue;
+    try {
+      if (event.verifySignature(false) !== true) continue;
+    } catch {
+      continue;
+    }
     const d = event.tags.find((t) => t[0] === 'd')?.[1];
     if (!d) continue;
     const current = latest.get(d);
@@ -104,7 +151,9 @@ export async function fetchChunkWorkouts(
     const event = latest.get(d);
     if (!event) throw new Error(`Backup chunk ${d} not found on relays`);
     const payload = await decrypt(event);
-    workouts.push(...payload.workouts);
+    if (Array.isArray(payload.workouts)) {
+      workouts.push(...payload.workouts);
+    }
   }
   return workouts;
 }

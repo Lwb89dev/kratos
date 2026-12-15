@@ -19,7 +19,9 @@ import type { Workout } from '../../types/workout';
 import type { Split } from '../activity/SplitTrackingService';
 import { getActivityConfig } from '../../config/activities';
 import {
+  applyRoutePrivacyZone,
   computeRouteBounds,
+  DEFAULT_PRIVACY_ZONE_METERS,
   encodeGeohash,
   encodePolyline,
   simplifyRoutePoints,
@@ -39,6 +41,12 @@ export interface PublishableWorkout extends Workout {
   routePoints?: RoutePoint[];
   /** Explicit privacy switch: when false/omitted, zero GPS coordinates or map tags are published. */
   includeRouteMap?: boolean;
+  /**
+   * Anti-doxxing home/finish privacy zone (default: true).
+   * Trims the first & last 250m of the route and coarsens geohash/coords before publishing.
+   */
+  privacyZoneEnabled?: boolean;
+  privacyZoneMeters?: number;
   unitSystem?: 'metric' | 'imperial';
   nostrEventId?: string;
   sourceApp?: string;
@@ -115,11 +123,14 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
   if (workout.elevationLoss && workout.elevationLoss > 0) {
     tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
   }
-  if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
-    tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
-  }
-  if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
-    tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+  // Absolute altitude (meters ASL) can narrow down geographic location; only emit when sharing map
+  if (workout.includeRouteMap === true) {
+    if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
+      tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
+    }
+    if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
+      tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+    }
   }
   if (workout.terrain) {
     tags.push(['terrain', workout.terrain]);
@@ -155,27 +166,37 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
 
   // Spatial map tags ONLY when user explicitly opted in to share route map
   if (workout.includeRouteMap === true && workout.routePoints && workout.routePoints.length >= 2) {
-    const simplified = simplifyRoutePoints(workout.routePoints, 8, 200);
-    const polyline = encodePolyline(simplified);
-    const bounds = computeRouteBounds(simplified);
-    const start = simplified[0];
+    const usePrivacyZone = workout.privacyZoneEnabled !== false;
+    const zoneMeters = workout.privacyZoneMeters ?? DEFAULT_PRIVACY_ZONE_METERS;
+    const sanitizedPoints = usePrivacyZone
+      ? applyRoutePrivacyZone(workout.routePoints, zoneMeters)
+      : workout.routePoints;
 
-    if (polyline) {
-      tags.push(['polyline', polyline]);
+    if (sanitizedPoints.length >= 2) {
+      const simplified = simplifyRoutePoints(sanitizedPoints, 8, 200);
+      const polyline = encodePolyline(simplified);
+      const bounds = computeRouteBounds(simplified);
+      // Use route midpoint + coarse precision-5 geohash (~4.9 km) to avoid pinpointing start/home
+      const anchor = simplified[Math.floor(simplified.length / 2)] || simplified[0];
+      const decimals = usePrivacyZone ? 4 : 5;
+
+      if (polyline) {
+        tags.push(['polyline', polyline]);
+      }
+      if (anchor) {
+        tags.push(['g', encodeGeohash(anchor.lat, anchor.lon, usePrivacyZone ? 5 : 6)]);
+      }
+      if (bounds) {
+        tags.push([
+          'bounds',
+          bounds.minLat.toFixed(decimals),
+          bounds.minLon.toFixed(decimals),
+          bounds.maxLat.toFixed(decimals),
+          bounds.maxLon.toFixed(decimals),
+        ]);
+      }
+      tags.push(['data_points', simplified.length.toString()]);
     }
-    if (start) {
-      tags.push(['g', encodeGeohash(start.lat, start.lon, 6)]);
-    }
-    if (bounds) {
-      tags.push([
-        'bounds',
-        bounds.minLat.toFixed(5),
-        bounds.minLon.toFixed(5),
-        bounds.maxLat.toFixed(5),
-        bounds.maxLon.toFixed(5),
-      ]);
-    }
-    tags.push(['data_points', simplified.length.toString()]);
   } else if (workout.positions && workout.positions.length > 0 && workout.includeRouteMap === true) {
     tags.push(['data_points', workout.positions.length.toString()]);
   }
@@ -224,12 +245,22 @@ export function buildRouteMapEvent33301(
     return null;
   }
 
+  const usePrivacyZone = workout.privacyZoneEnabled !== false;
+  const zoneMeters = workout.privacyZoneMeters ?? DEFAULT_PRIVACY_ZONE_METERS;
+  const sanitizedPoints = usePrivacyZone
+    ? applyRoutePrivacyZone(workout.routePoints, zoneMeters)
+    : workout.routePoints;
+  if (sanitizedPoints.length < 2) {
+    return null;
+  }
+
   const activity = getActivityConfig(workout.type);
   const imperial = workout.unitSystem === 'imperial';
-  const simplified = simplifyRoutePoints(workout.routePoints, 6, 260);
+  const simplified = simplifyRoutePoints(sanitizedPoints, 6, 260);
   const polyline = encodePolyline(simplified);
   const bounds = computeRouteBounds(simplified);
-  const start = simplified[0];
+  const anchor = simplified[Math.floor(simplified.length / 2)] || simplified[0];
+  const decimals = usePrivacyZone ? 4 : 5;
 
   const tags: string[][] = [
     ['d', `route:${workout.id}`],
@@ -241,7 +272,7 @@ export function buildRouteMapEvent33301(
     ['t', 'kratos-route'],
     ['t', activity.kind1301Hashtag],
     ['polyline', polyline],
-    ['g', encodeGeohash(start.lat, start.lon, 6)],
+    ['g', encodeGeohash(anchor.lat, anchor.lon, usePrivacyZone ? 5 : 6)],
   ];
 
   if (kind1301EventId) {
@@ -250,10 +281,10 @@ export function buildRouteMapEvent33301(
   if (bounds) {
     tags.push([
       'bounds',
-      bounds.minLat.toFixed(5),
-      bounds.minLon.toFixed(5),
-      bounds.maxLat.toFixed(5),
-      bounds.maxLon.toFixed(5),
+      bounds.minLat.toFixed(decimals),
+      bounds.minLon.toFixed(decimals),
+      bounds.maxLat.toFixed(decimals),
+      bounds.maxLon.toFixed(decimals),
     ]);
   }
   if (workout.distance && workout.distance > 0) {
@@ -270,11 +301,14 @@ export function buildRouteMapEvent33301(
   if (workout.elevationLoss && workout.elevationLoss > 0) {
     tags.push(['elevation_loss', ...imperialHeight(workout.elevationLoss, imperial)]);
   }
-  if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
-    tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
-  }
-  if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
-    tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+  // Absolute altitude (meters ASL) can narrow down geographic location; only emit when sharing map
+  if (workout.includeRouteMap === true) {
+    if (workout.altitudeMin !== undefined && Number.isFinite(workout.altitudeMin)) {
+      tags.push(['altitude_min', ...imperialHeight(workout.altitudeMin, imperial)]);
+    }
+    if (workout.altitudeMax !== undefined && Number.isFinite(workout.altitudeMax)) {
+      tags.push(['altitude_max', ...imperialHeight(workout.altitudeMax, imperial)]);
+    }
   }
   if (workout.terrain) {
     tags.push(['terrain', workout.terrain]);
@@ -302,8 +336,8 @@ export function buildRouteMapEvent33301(
       type: 'LineString',
       coordinates: simplified.map((p) =>
         p.alt !== undefined
-          ? [Number(p.lon.toFixed(5)), Number(p.lat.toFixed(5)), Math.round(p.alt)]
-          : [Number(p.lon.toFixed(5)), Number(p.lat.toFixed(5))]
+          ? [Number(p.lon.toFixed(decimals)), Number(p.lat.toFixed(decimals)), Math.round(p.alt)]
+          : [Number(p.lon.toFixed(decimals)), Number(p.lat.toFixed(decimals))]
       ),
     },
   };

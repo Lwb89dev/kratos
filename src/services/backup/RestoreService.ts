@@ -15,13 +15,16 @@ import { LocalWorkoutStorageService } from '../fitness/LocalWorkoutStorageServic
 import { mergeLegacyHabits, mergeLegacyJournal } from './legacyBackupLists';
 import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
+import { isValidHex64, safeJsonParse } from '../../utils/security';
 
 // Backup event kind
 import {
   BACKUP_EVENT_KIND,
   BACKUP_D_TAG,
+  MAX_DECOMPRESSED_BACKUP_BYTES,
   getChunkCount,
   fetchChunkWorkouts,
+  safeGunzipToString,
   type WorkoutChunkPayload,
 } from './backupChunks';
 const AUTO_RESTORE_KEY = '@runstr:auto_restore_done';
@@ -126,8 +129,23 @@ export class RestoreService {
         return { found: false };
       }
 
+      // Verify signature & author on every backup event before trusting or decrypting
+      const expectedPubkey = pubkey.toLowerCase();
+      const verifiedEvents = Array.from(events).filter((ev) => {
+        if (!isValidHex64(ev.id) || ev.pubkey?.toLowerCase() !== expectedPubkey) return false;
+        try {
+          return ev.verifySignature(false) === true;
+        } catch {
+          return false;
+        }
+      });
+
+      if (verifiedEvents.length === 0) {
+        return { found: false };
+      }
+
       // Sort by most recent first, then try each until one decrypts
-      const eventsArray = Array.from(events).sort(
+      const eventsArray = verifiedEvents.sort(
         (a, b) => (b.created_at || 0) - (a.created_at || 0)
       );
 
@@ -158,6 +176,23 @@ export class RestoreService {
               chunkCount,
               async (chunk) => (await this.decryptBackup(chunk)).payload as unknown as WorkoutChunkPayload
             );
+          }
+          // Derive counts & date range strictly from the decrypted payload (since plaintext tags are omitted)
+          const workouts = Array.isArray(decrypted.payload.workouts) ? decrypted.payload.workouts : [];
+          decrypted.metadata.workoutCount = workouts.length;
+          decrypted.metadata.habitCount = decrypted.payload.habits?.length ?? 0;
+          decrypted.metadata.journalCount = decrypted.payload.journal?.length ?? 0;
+          if (workouts.length > 0) {
+            const dates = workouts
+              .map((w) => (typeof w.startTime === 'string' ? w.startTime.split('T')[0] : ''))
+              .filter(Boolean)
+              .sort();
+            if (dates.length > 0) {
+              decrypted.metadata.dateRange = {
+                oldest: dates[0],
+                newest: dates[dates.length - 1],
+              };
+            }
           }
           return { found: true, backup: decrypted };
         } catch (decryptError) {
@@ -237,33 +272,10 @@ export class RestoreService {
     // Parse metadata from tags
     const metadata = this.parseMetadata(event);
 
-    // Determine encryption scheme from tags (default to nip44)
-    const encryptionTag = event.tags.find((t) => t[0] === 'encrypted');
-    const declaredScheme = encryptionTag?.[1] || 'nip44';
-
-    // Decrypt content via signer — try declared scheme first, then fallback
+    // Enforce authenticated NIP-44 decryption only (zero legacy NIP-04 downgrade)
     const selfUser = await signer.user();
-    let decryptedContent: string;
-
-    // Strip any whitespace that relays may have injected into the content
     const cleanContent = event.content.trim();
-
-    if (declaredScheme === 'nip44') {
-      try {
-        decryptedContent = await signer.decrypt(selfUser, cleanContent, 'nip44');
-      } catch (nip44Err) {
-        console.warn(`[RestoreService] NIP-44 decrypt failed: ${nip44Err instanceof Error ? nip44Err.message : nip44Err}, trying NIP-04...`);
-        // Fallback to NIP-04 in case the tag is wrong
-        decryptedContent = await signer.decrypt(selfUser, cleanContent, 'nip04');
-      }
-    } else {
-      try {
-        decryptedContent = await signer.decrypt(selfUser, cleanContent, 'nip04');
-      } catch (nip04Err) {
-        console.warn(`[RestoreService] NIP-04 decrypt failed: ${nip04Err instanceof Error ? nip04Err.message : nip04Err}, trying NIP-44...`);
-        decryptedContent = await signer.decrypt(selfUser, cleanContent, 'nip44');
-      }
-    }
+    const decryptedContent = await signer.decrypt(selfUser, cleanContent, 'nip44');
 
     // Check if content is gzip compressed (indicated by tag)
     const isCompressed = event.tags.some(
@@ -273,15 +285,17 @@ export class RestoreService {
     let jsonString: string;
     if (isCompressed) {
       try {
-        // Decode base64 and decompress
+        // Decode base64 and decompress with streaming zip-bomb size cap (2 MB)
         const compressedBytes = this.base64ToUint8Array(decryptedContent);
-        jsonString = pako.ungzip(compressedBytes, { to: 'string' });
-        console.log(
-          `[RestoreService] Decompressed: ${compressedBytes.length} → ${jsonString.length} bytes`
-        );
+        jsonString = safeGunzipToString(compressedBytes, MAX_DECOMPRESSED_BACKUP_BYTES);
       } catch (decompressErr) {
+        if (
+          decompressErr instanceof Error &&
+          decompressErr.message.includes('safety limit')
+        ) {
+          throw decompressErr;
+        }
         // Decrypted content might already be plain JSON (compression tag mismatch)
-        console.warn('[RestoreService] Decompress failed, trying as raw JSON');
         jsonString = decryptedContent;
       }
     } else {
@@ -289,7 +303,13 @@ export class RestoreService {
       jsonString = decryptedContent;
     }
 
-    const payload: WorkoutBackupPayload = JSON.parse(jsonString);
+    const payload = safeJsonParse<WorkoutBackupPayload>(
+      jsonString,
+      MAX_DECOMPRESSED_BACKUP_BYTES
+    );
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Decrypted backup payload is malformed or exceeds size limit');
+    }
 
     return { metadata, payload };
   }
