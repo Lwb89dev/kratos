@@ -16,9 +16,17 @@ import * as Crypto from 'expo-crypto';
 import { normalizeMovementActivityType } from '../../config/activities';
 import type { WorkoutType } from '../../types/workout';
 import localWorkoutStorageService from './LocalWorkoutStorageService';
+import {
+  safeJsonParse,
+  sanitizeText,
+  securityRateLimiter,
+} from '../../utils/security';
 
 export const SPELLBOUND_SCHEMA_V1 = 'spellbound.runstr.workout.v1';
 const IMPORT_LEDGER_KEY = '@kratos:spellbound_import_ledger_v1';
+const MAX_PAYLOAD_BYTES = 65_536;
+const MAX_LEDGER_ENTRIES = 5000;
+const MIN_VALID_UNIX_SEC = 1577836800; // 2020-01-01
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -102,7 +110,10 @@ class SpellboundImportService {
   }
 
   private async saveLedger(ledger: Set<string>): Promise<void> {
-    await AsyncStorage.setItem(IMPORT_LEDGER_KEY, JSON.stringify(Array.from(ledger)));
+    // Keep ledger bounded to prevent unbounded storage growth
+    const arr = Array.from(ledger);
+    const bounded = arr.length > MAX_LEDGER_ENTRIES ? arr.slice(-MAX_LEDGER_ENTRIES) : arr;
+    await AsyncStorage.setItem(IMPORT_LEDGER_KEY, JSON.stringify(bounded));
   }
 
   async getImportedCount(): Promise<number> {
@@ -111,10 +122,14 @@ class SpellboundImportService {
   }
 
   async importJsonPayload(rawJson: string): Promise<SpellboundImportOutcome> {
-    let parsed: any;
-    try {
-      parsed = JSON.parse(rawJson);
-    } catch {
+    if (!securityRateLimiter.allow('spellbound_import', 15, 60_000)) {
+      return { status: 'REJECTED_INVALID', reason: 'Too many import attempts — wait a moment.' };
+    }
+    if (typeof rawJson !== 'string' || rawJson.length === 0 || rawJson.length > MAX_PAYLOAD_BYTES) {
+      return { status: 'REJECTED_INVALID', reason: 'Payload empty or exceeds 64 KB safety limit' };
+    }
+    const parsed = safeJsonParse<any>(rawJson, MAX_PAYLOAD_BYTES);
+    if (!parsed || typeof parsed !== 'object') {
       return { status: 'REJECTED_INVALID', reason: 'Malformed JSON payload' };
     }
 
@@ -140,8 +155,14 @@ class SpellboundImportService {
     if (!UUID_V4_REGEX.test(uuid)) {
       return { status: 'REJECTED_INVALID', reason: 'Invalid RFC 4122 workout_uuid' };
     }
-    if (!bundle.origin || !Number.isFinite(bundle.started_at_sec) || bundle.started_at_sec <= 0) {
-      return { status: 'REJECTED_INVALID', reason: 'Missing origin or started_at_sec' };
+    const maxValidUnixSec = Math.floor(Date.now() / 1000) + 86_400;
+    if (
+      !bundle.origin ||
+      !Number.isFinite(bundle.started_at_sec) ||
+      bundle.started_at_sec < MIN_VALID_UNIX_SEC ||
+      bundle.started_at_sec > maxValidUnixSec
+    ) {
+      return { status: 'REJECTED_INVALID', reason: 'Missing origin or out-of-range started_at_sec' };
     }
 
     const expectedChecksum = await computeSpellboundChecksum(bundle);
@@ -157,10 +178,10 @@ class SpellboundImportService {
 
     const mappedType: WorkoutType =
       normalizeMovementActivityType(bundle.exercise_type) ?? 'other';
-    const startMs = bundle.started_at_sec * 1000;
-    const durationSec = Math.max(0, Math.round(bundle.moving_sec));
+    const startMs = Math.trunc(bundle.started_at_sec) * 1000;
+    const durationSec = Math.min(604_800, Math.max(0, Math.round(Number(bundle.moving_sec) || 0)));
     const endMs = startMs + durationSec * 1000;
-    const distanceMeters = Math.max(0, Number(bundle.distance_meters) || 0);
+    const distanceMeters = Math.min(500_000, Math.max(0, Number(bundle.distance_meters) || 0));
 
     const savedId = await localWorkoutStorageService.saveSpellboundWorkout({
       workoutUuid: uuid,
@@ -169,13 +190,25 @@ class SpellboundImportService {
       endTime: new Date(endMs).toISOString(),
       duration: durationSec,
       distance: distanceMeters,
-      elevation: bundle.elevation_gain_m,
-      elevationLoss: bundle.elevation_loss_m,
-      steps: bundle.total_steps && bundle.total_steps > 0 ? bundle.total_steps : undefined,
-      heartRateAvg: bundle.avg_hr_bpm && bundle.avg_hr_bpm > 0 ? bundle.avg_hr_bpm : undefined,
-      notes: bundle.title || undefined,
-      origin: bundle.origin,
-      sensorProvenance: bundle.sensor_provenance,
+      elevation:
+        bundle.elevation_gain_m !== undefined && Number.isFinite(bundle.elevation_gain_m)
+          ? Math.min(30_000, Math.max(0, bundle.elevation_gain_m))
+          : undefined,
+      elevationLoss:
+        bundle.elevation_loss_m !== undefined && Number.isFinite(bundle.elevation_loss_m)
+          ? Math.min(30_000, Math.max(0, bundle.elevation_loss_m))
+          : undefined,
+      steps:
+        bundle.total_steps && Number.isFinite(bundle.total_steps) && bundle.total_steps > 0
+          ? Math.min(500_000, Math.round(bundle.total_steps))
+          : undefined,
+      heartRateAvg:
+        bundle.avg_hr_bpm && Number.isFinite(bundle.avg_hr_bpm) && bundle.avg_hr_bpm > 20
+          ? Math.min(250, Math.round(bundle.avg_hr_bpm))
+          : undefined,
+      notes: sanitizeText(bundle.title, 500) || undefined,
+      origin: sanitizeText(bundle.origin, 64) || 'spellboundos',
+      sensorProvenance: sanitizeText(bundle.sensor_provenance, 64) || undefined,
     });
 
     ledger.add(uuid);
@@ -189,7 +222,8 @@ class SpellboundImportService {
   }
 
   async importLocalNip101eDraft(draft: SpellboundNip101eDraft): Promise<SpellboundImportOutcome> {
-    const getTag = (name: string) => draft.tags.find((t) => t[0] === name);
+    const safeTags = Array.isArray(draft.tags) ? draft.tags.slice(0, 128) : [];
+    const getTag = (name: string) => safeTags.find((t) => Array.isArray(t) && t[0] === name);
     const uuid = (getTag('d')?.[1] || '').trim().toLowerCase();
     if (!UUID_V4_REGEX.test(uuid)) {
       return { status: 'REJECTED_INVALID', reason: 'Draft missing valid UUID in d tag' };
@@ -202,11 +236,11 @@ class SpellboundImportService {
 
     const exerciseRaw = getTag('exercise')?.[1] || 'other';
     const mappedType: WorkoutType = normalizeMovementActivityType(exerciseRaw) ?? 'other';
-    const durationSec = parseHmsDuration(getTag('duration')?.[1] || '0');
+    const durationSec = Math.min(604_800, parseHmsDuration(getTag('duration')?.[1] || '0'));
     const distTag = getTag('distance');
     const distVal = Number(distTag?.[1] || 0);
     const distUnit = (distTag?.[2] || 'km').toLowerCase();
-    const distanceMeters =
+    const rawDistanceMeters =
       Number.isFinite(distVal) && distVal > 0
         ? distUnit === 'mi'
           ? distVal * 1609.34
@@ -214,12 +248,20 @@ class SpellboundImportService {
           ? distVal
           : distVal * 1000
         : 0;
+    const distanceMeters = Math.min(500_000, Math.max(0, rawDistanceMeters));
 
     const avgHrRaw = Number(getTag('avg_hr')?.[1] || 0);
-    const origin = getTag('client')?.[1] || 'spellboundos';
-    const title = getTag('title')?.[1] || undefined;
+    const origin = sanitizeText(getTag('client')?.[1], 64) || 'spellboundos';
+    const title = sanitizeText(getTag('title')?.[1], 200) || undefined;
 
-    const startMs = (draft.created_at || Math.floor(Date.now() / 1000)) * 1000;
+    const maxValidUnixSec = Math.floor(Date.now() / 1000) + 86_400;
+    const safeCreatedAt =
+      Number.isFinite(draft.created_at) &&
+      draft.created_at >= MIN_VALID_UNIX_SEC &&
+      draft.created_at <= maxValidUnixSec
+        ? Math.trunc(draft.created_at)
+        : Math.floor(Date.now() / 1000);
+    const startMs = safeCreatedAt * 1000;
     const endMs = startMs + durationSec * 1000;
 
     const savedId = await localWorkoutStorageService.saveSpellboundWorkout({
@@ -229,8 +271,8 @@ class SpellboundImportService {
       endTime: new Date(endMs).toISOString(),
       duration: durationSec,
       distance: distanceMeters,
-      heartRateAvg: Number.isFinite(avgHrRaw) && avgHrRaw > 0 ? avgHrRaw : undefined,
-      notes: draft.content || title,
+      heartRateAvg: Number.isFinite(avgHrRaw) && avgHrRaw > 20 ? Math.min(250, Math.round(avgHrRaw)) : undefined,
+      notes: sanitizeText(draft.content, 500) || title,
       origin,
     });
 

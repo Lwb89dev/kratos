@@ -34,6 +34,8 @@ import { publishRun } from '../../../services/nostr/publishRun';
 import type { PublishableWorkout } from '../../../services/nostr/workoutPublishingService';
 import { StatsCard } from '../StatsCard';
 import { WorkoutActionSheet, type WorkoutAction } from '../shared/WorkoutActionSheet';
+import { NostrPublishPreviewModal } from '../../activity/NostrPublishPreviewModal';
+import { useUnitPreference } from '../../../hooks/useUnitPreference';
 import { PressableScale } from '../../ui/PressableScale';
 import { isMovementWorkout } from '../../../utils/isRunningWorkout';
 import {
@@ -69,10 +71,13 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
   const [permissionDismissed, setPermissionDismissed] = useState(false);
 
   // UI state
+  const { isMetric } = useUnitPreference();
   const [sportFilter, setSportFilter] = useState<'all' | MovementActivityType>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
   const [postingWorkoutId, setPostingWorkoutId] = useState<string | null>(null);
+  const [previewWorkout, setPreviewWorkout] = useState<Workout | null>(null);
+  const [previewIncludeMap, setPreviewIncludeMap] = useState<boolean>(false);
   // Workouts published from this device (the summary or History)
   const [postedIds, setPostedIds] = useState<Set<string>>(
     () => WorkoutStatusTracker.getPostedWorkoutIds()
@@ -196,27 +201,40 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     !!(workout.metadata as any)?.nostrEventId ||
     !!(workout.metadata as any)?.syncedToNostr;
 
-  const handlePublish = async (workout: Workout) => {
+  const openPublishPreview = (workout: Workout) => {
     if (postingWorkoutId) return;
+    // Privacy-by-Default: map sharing always starts OFF in History preview too
+    setPreviewIncludeMap(false);
+    setPreviewWorkout(workout);
+  };
+
+  const handleConfirmHistoryPublish = async () => {
+    if (!previewWorkout || postingWorkoutId) return;
+    const workout = previewWorkout;
     setPostingWorkoutId(workout.id);
     const npub = (workout as any).userId || userId;
-    // The stored id keeps the 1301 d-tag stable, so republishing replaces the note
+    const hasRoute = (workout.routePoints?.length ?? 0) >= 2;
     const publishable: PublishableWorkout = {
       ...(workout as any),
       userId: npub || 'unknown',
       sourceApp: (workout as any).sourceApp || 'Kratos',
+      elevationGain: workout.elevation,
+      routePoints: previewIncludeMap && hasRoute ? workout.routePoints : undefined,
+      includeRouteMap: previewIncludeMap && hasRoute,
+      unitSystem: isMetric ? 'metric' : 'imperial',
       canSyncToNostr: true,
     };
     const result = await publishRun(publishable);
     setPostingWorkoutId(null);
+    setPreviewWorkout(null);
     if (result.status === 'published') {
       setPostedIds((prev) => new Set(prev).add(workout.id));
     } else {
       Toast.show({
         type: 'error',
-        text1: result.status === 'noSigner' ? 'No signing key' : 'Couldn’t publish',
+        text1: result.status === 'noSigner' ? 'No external signer' : 'Couldn’t publish',
         text2: result.status === 'noSigner'
-          ? 'Log in with a Nostr key to publish runs'
+          ? 'Sign in with Amber or Bunker to publish workouts'
           : 'Couldn’t reach relays. Try again later.',
       });
     }
@@ -268,7 +286,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
             ) : (
               <PressableScale
                 style={[styles.actionButton, styles.postButton]}
-                onPress={() => handlePublish(workout)}
+                onPress={() => openPublishPreview(workout)}
                 disabled={isPosting}
               >
                 {isPosting ? (
@@ -390,8 +408,33 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
       <WorkoutActionSheet
         visible={actionSheetWorkout !== null}
         onClose={() => setActionSheetWorkout(null)}
-        title="Run"
+        title="Workout"
         actions={buildWorkoutActions(actionSheetWorkout)}
+      />
+
+      <NostrPublishPreviewModal
+        visible={previewWorkout !== null}
+        data={
+          previewWorkout
+            ? {
+                activityType: previewWorkout.type,
+                distanceMeters: previewWorkout.distance || 0,
+                durationSeconds: previewWorkout.duration,
+                calories: previewWorkout.calories,
+                elevationGain: previewWorkout.elevation,
+                elevationLoss: previewWorkout.elevationLoss,
+                terrain: previewWorkout.terrain,
+                notes: previewWorkout.notes,
+                routePoints: previewWorkout.routePoints,
+                isMetric,
+              }
+            : null
+        }
+        includeRouteMap={previewIncludeMap}
+        onToggleRouteMap={setPreviewIncludeMap}
+        isPublishing={postingWorkoutId !== null}
+        onCancel={() => setPreviewWorkout(null)}
+        onConfirmPublish={handleConfirmHistoryPublish}
       />
 
     </View>
@@ -406,9 +449,9 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     if (!isOnNostr(workout)) {
       actions.push({
         id: 'publish',
-        label: 'Publish to Nostr',
-        icon: 'paper-plane-outline',
-        onPress: () => handlePublish(workout),
+        label: 'Preview & Publish to Nostr',
+        icon: 'eye-outline',
+        onPress: () => openPublishPreview(workout),
       });
     }
 

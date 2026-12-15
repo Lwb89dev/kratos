@@ -300,7 +300,7 @@ describe('AmberNDKSigner', () => {
         installError
       );
       await expect(signer.requestPublicKey()).rejects.toThrow(
-        /Google Play Store/
+        /Zapstore|F-Droid|GitHub/
       );
     });
 

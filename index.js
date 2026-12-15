@@ -1,46 +1,58 @@
 // MUST BE FIRST - Apply all global polyfills for React Native
 import './src/utils/applyGlobalPolyfills';
 
-// Additional polyfill for WebView crypto (needed for NWC)
-import 'react-native-webview-crypto';
+// SECURITY HARDENING:
+// 1. Encrypt 100% of AsyncStorage keys/values at rest with AndroidKeyStore AES-256-GCM
+//    before any application module reads or writes storage.
+import { installEncryptedAsyncStorage } from './src/services/native/EncryptedAsyncStorageBridge';
+installEncryptedAsyncStorage();
+
+// 2. Neutralize verbose production logging & scrub sensitive tokens from logcat
+import { scrubSensitiveLogString } from './src/utils/security';
+
+if (!__DEV__) {
+  const noop = () => {};
+  console.log = noop;
+  console.debug = noop;
+  console.info = noop;
+
+  const origWarn = console.warn.bind(console);
+  const origError = console.error.bind(console);
+  const scrubArgs = (args) =>
+    args.map((a) => (typeof a === 'string' ? scrubSensitiveLogString(a) : a));
+  console.warn = (...args) => origWarn(...scrubArgs(args));
+  console.error = (...args) => origError(...scrubArgs(args));
+}
 
 import { registerRootComponent } from 'expo';
 import { LogBox } from 'react-native';
 import App from './src/App';
 
-// AOSP GPS tracking runs through KratosLocationForegroundService (zero Play Services / TaskManager)
-
 /**
  * Global error handlers to prevent white screen crashes
- * Catches errors that escape React ErrorBoundary (e.g., unhandled promise
- * rejections in background GPS tracking or Nostr queries)
  */
 const originalHandler = global.ErrorUtils?.getGlobalHandler?.();
 
 if (global.ErrorUtils) {
   global.ErrorUtils.setGlobalHandler((error, isFatal) => {
     console.error('[GlobalErrorHandler] Caught error:', {
-      message: error?.message,
-      stack: error?.stack?.substring(0, 500),
-      isFatal,
+      message: scrubSensitiveLogString(String(error?.message || 'unknown')),
+      isFatal: Boolean(isFatal),
     });
 
-    // Call original handler so React Native can still process it
     if (originalHandler) {
       originalHandler(error, isFatal);
     }
   });
 }
 
-// Handle unhandled promise rejections (Hermes engine)
 if (global.HermesInternal) {
   const promiseRejectionTrackingOptions = {
     allRejections: true,
     onUnhandled: (id, rejection) => {
       console.error('[UnhandledPromise] Rejection:', {
         id,
-        reason: rejection?.message || String(rejection),
-        stack: rejection?.stack?.substring(0, 500),
+        reason: scrubSensitiveLogString(String(rejection?.message || rejection || 'unknown')),
       });
     },
     onHandled: () => {},
@@ -51,13 +63,9 @@ if (global.HermesInternal) {
   );
 }
 
-// Suppress known non-critical warnings that clutter logs
 LogBox.ignoreLogs([
   'Non-serializable values were found in the navigation state',
   'Sending `onAnimatedValueUpdate` with no listeners registered',
 ]);
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
 registerRootComponent(App);

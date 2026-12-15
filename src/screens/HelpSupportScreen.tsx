@@ -66,10 +66,10 @@ export const HelpSupportScreen: React.FC<{ navigation: any }> = ({
   const helpSections = [
     {
       id: 'getting-started',
-      title: 'Getting started',
-      content: `Tap Forge New Identity and Kratos creates a Nostr key locally on your phone — no email, password, or Google account.
+      title: 'Getting started (Amber & Bunker)',
+      content: `Kratos never holds your private key (nsec). Sign in using Amber (NIP-55 on Android) or pair a remote NIP-46 Bunker (bunker:// URI over public wss:// relays).
 
-Back up your key in Settings > Nostr Keys > Back up nsec, or sign in with Amber (NIP-55) so your private key never enters Kratos.`,
+Your workouts, routes, and settings are all stored encrypted on-device with AndroidKeyStore AES-256-GCM.`,
     },
     {
       id: 'tracking',
@@ -80,10 +80,10 @@ During the workout, Kratos records your 2D route, distance, pace/speed, elevatio
     },
     {
       id: 'publishing',
-      title: 'Publishing & route map privacy',
-      content: `Nothing is auto-published without your consent.
+      title: 'Pre-publish preview & route privacy',
+      content: `Nothing is auto-published without your consent, and GPS route map sharing defaults to OFF.
 
-On the post-workout summary, toggle "Include Route Map on Nostr" ON to publish both your kind 1301 workout and kind 33301 GeoJSON route map, or toggle it OFF to strip all GPS coordinates and share distance & stats only.`,
+Before every Nostr broadcast, Kratos opens a Public Post Preview. If you opt in to share the route map (kind 33301), the preview renders the actual 2D map with an explicit location/doxxing warning so you always know before signing.`,
     },
     {
       id: 'watch',

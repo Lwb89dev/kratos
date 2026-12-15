@@ -83,16 +83,28 @@ class KratosWatchActionReceiver : BroadcastReceiver() {
     const val EXTRA_NOTIF_ID = "notif_id"
     const val EXTRA_NOTIF_TAG = "notif_tag"
     const val KEY_REMOTE_REPLY = "kratos_watch_reply"
+    private const val MAX_REPLY_CHARS = 280
+    private const val MIN_ACTION_INTERVAL_MS = 300L
+    private val SAFE_WORKOUT_ID = Regex("^[A-Za-z0-9._:-]{1,96}$")
+    private val CONTROL_AND_BIDI = Regex("[\\x00-\\x1F\\x7F\\u202A-\\u202E\\u2066-\\u2069]")
+    private val lastActionTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
   }
 
   override fun onReceive(context: Context, intent: Intent?) {
     val rawAction = intent?.action ?: return
-    val workoutId = intent.getStringExtra(EXTRA_WORKOUT_ID)
+    val rawWorkoutId = intent.getStringExtra(EXTRA_WORKOUT_ID)
+    val workoutId = rawWorkoutId?.takeIf { SAFE_WORKOUT_ID.matches(it) }
     val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, -1)
-    val notifTag = intent.getStringExtra(EXTRA_NOTIF_TAG)
+    val notifTag = intent.getStringExtra(EXTRA_NOTIF_TAG)?.take(64)
 
     val remoteResults = RemoteInput.getResultsFromIntent(intent)
-    val replyText = remoteResults?.getCharSequence(KEY_REMOTE_REPLY)?.toString()?.trim()
+    val replyText = remoteResults
+      ?.getCharSequence(KEY_REMOTE_REPLY)
+      ?.toString()
+      ?.replace(CONTROL_AND_BIDI, "")
+      ?.trim()
+      ?.take(MAX_REPLY_CHARS)
+      ?.takeIf { it.isNotEmpty() }
 
     val mappedAction = when (rawAction) {
       ACTION_WATCH_PAUSE -> "pause"
@@ -107,7 +119,14 @@ class KratosWatchActionReceiver : BroadcastReceiver() {
       else -> return
     }
 
-    Log.i(TAG, "Watch action received: $mappedAction (reply=${replyText != null}, workoutId=$workoutId)")
+    // Anti-flood debounce per action
+    val now = android.os.SystemClock.elapsedRealtime()
+    val prev = lastActionTimes.put(mappedAction, now)
+    if (prev != null && now - prev < MIN_ACTION_INTERVAL_MS) {
+      return
+    }
+
+    Log.i(TAG, "Watch action received: $mappedAction")
 
     // Dismiss one-shot summary/test notifications once acted upon so watch clears them
     if (notifId > 0 && mappedAction in setOf("keep_local", "publish_nostr", "test_ack", "test_reply")) {

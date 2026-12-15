@@ -34,11 +34,10 @@ interface AuthState {
   initError: string | null;
 }
 
-// Authentication actions interface
+// Authentication actions interface (External signers ONLY — zero local nsec)
 interface AuthActions {
-  signIn: (nsec: string) => Promise<{ success: boolean; error?: string }>;
-  signUp: () => Promise<{ success: boolean; error?: string }>;
   signInWithAmber: () => Promise<{ success: boolean; error?: string }>;
+  signInWithBunker: (bunkerUri: string) => Promise<{ success: boolean; error?: string }>;
   signOut: () => Promise<void>;
   refreshAuthentication: () => Promise<void>;
   checkStoredCredentials: () => Promise<void>;
@@ -89,7 +88,17 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const checkStoredCredentials = useCallback(async (): Promise<void> => {
     NostrFetchLogger.start('AuthContext.checkStoredCredentials');
     try {
-      const storedNpub = await readNpubWithRetry();
+      // Security hardening: purge any legacy local nsec from older builds before restoring session
+      const purgedLegacy = await AuthService.purgeLegacyNsecSessions();
+      if (purgedLegacy) {
+        setIsAuthenticated(false);
+        setCurrentUser(null);
+        NostrFetchLogger.end('AuthContext.checkStoredCredentials', 0, 'legacy nsec purged');
+        return;
+      }
+
+      const authMethod = await UnifiedSigningService.getInstance().getAuthMethod();
+      const storedNpub = authMethod ? await readNpubWithRetry() : null;
 
       if (storedNpub) {
         // FAST: Set authenticated state immediately
@@ -372,121 +381,42 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, []);
 
   /**
-   * Sign in with nsec - directly updates authentication state
-   * Similar to iOS signInWithNostrKey() method
+   * Sign in with NIP-46 Remote Bunker (`bunker://...`) — private key stays on remote signer
    */
-  const signIn = useCallback(
-    async (nsec: string): Promise<{ success: boolean; error?: string }> => {
+  const signInWithBunker = useCallback(
+    async (bunkerUri: string): Promise<{ success: boolean; error?: string }> => {
       try {
-        console.log('🚀 AuthContext: Starting sign in process...');
-        setConnectionStatus('Authenticating...');
-
-        // Use existing AuthService for validation and storage
-        const result = await AuthService.signInWithNostr(nsec);
+        setConnectionStatus('Connecting to NIP-46 Bunker...');
+        const result = await AuthService.signInWithBunker(bunkerUri);
 
         if (!result.success || !result.user) {
-          console.error('❌ AuthContext: Authentication failed:', result.error);
           return { success: false, error: result.error };
         }
 
-        console.log(
-          '✅ AuthContext: Authentication successful - updating state'
-        );
-
-        // ✅ FIX: Clear new signup flag for returning users
-        // This prevents returning users from seeing onboarding wizard
         await AsyncStorage.setItem('@runstr:is_new_signup', 'false');
-
-        // Direct state updates (like iOS app)
         setIsAuthenticated(true);
-        setConnectionStatus('Loading your fitness journey...');
-
-        // Start loading profile in background while showing splash
         setTimeout(() => {
           setCurrentUser(result.user ?? null);
-          setIsConnected(true);
-          setConnectionStatus('Connected');
-          setInitError(null);
         }, 100);
+        setIsConnected(true);
+        setConnectionStatus('Connected');
+        setInitError(null);
 
+        try {
+          const { appCache } = await import('../utils/cache');
+          await appCache.set('current_user_profile', result.user, 5 * 60 * 1000);
+        } catch {}
 
         return { success: true };
       } catch (error) {
-        console.error('❌ AuthContext: Sign in error:', error);
-        const errorMessage =
-          error instanceof Error ? error.message : 'Authentication failed';
-        return { success: false, error: errorMessage };
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Bunker Sign-In failed',
+        };
       }
     },
     []
   );
-
-  /**
-   * Sign up with new Nostr identity - generates fresh keypair
-   * One-click signup that creates a new Nostr identity
-   */
-  const signUp = useCallback(async (): Promise<{
-    success: boolean;
-    error?: string;
-  }> => {
-    try {
-      console.log(
-        '🚀 AuthContext: Starting sign up process (generating new identity)...'
-      );
-      setConnectionStatus('Generating identity...');
-
-      // Use AuthService to generate new Nostr identity
-      const result = await AuthService.signUpWithNostr();
-
-      if (!result.success || !result.user) {
-        console.error('❌ AuthContext: Signup failed:', result.error);
-        return { success: false, error: result.error };
-      }
-
-      console.log('✅ AuthContext: Signup successful - new identity created');
-
-      // Mark this as completed signup (same as manual login for persistence)
-      // Changed from 'true' to 'false' to fix auto-generated account persistence issue
-      await AsyncStorage.setItem('@runstr:is_new_signup', 'false');
-
-      // Direct state updates (like iOS app)
-      setIsAuthenticated(true);
-      setConnectionStatus('Setting up your fitness journey...');
-
-      // Ensure profile is cached before navigation (fixes blank profile issue)
-      try {
-        const { DirectNostrProfileService } = await import(
-          '../services/user/directNostrProfileService'
-        );
-        await Promise.race([
-          DirectNostrProfileService.getCurrentUserProfile(),
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('Profile cache timeout')), 2000)
-          ),
-        ]);
-        console.log('✅ Profile cached successfully after signup');
-      } catch (error) {
-        console.warn(
-          '⚠️ Profile cache timeout, using signup defaults:',
-          error instanceof Error ? error.message : 'Unknown error'
-        );
-      }
-
-      // NOW set user in state (profile data ready)
-      setCurrentUser(result.user ?? null);
-      setIsConnected(true);
-      setConnectionStatus('Connected');
-      setInitError(null);
-
-
-      return { success: true };
-    } catch (error) {
-      console.error('❌ AuthContext: Sign up error:', error);
-      const errorMessage =
-        error instanceof Error ? error.message : 'Failed to create identity';
-      return { success: false, error: errorMessage };
-    }
-  }, []);
 
   /**
    * Sign in with Amber - uses external key management
@@ -643,9 +573,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       initError,
 
       // Actions (already stable via useCallback)
-      signIn,
-      signUp,
       signInWithAmber,
+      signInWithBunker,
       signOut,
       refreshAuthentication,
       checkStoredCredentials,
@@ -657,9 +586,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       connectionStatus,
       isConnected,
       initError,
-      signIn,
-      signUp,
       signInWithAmber,
+      signInWithBunker,
       signOut,
       refreshAuthentication,
       checkStoredCredentials,

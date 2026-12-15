@@ -216,21 +216,12 @@ export class RestoreService {
    */
   async restoreInBackground(): Promise<void> {
     try {
+      // External signers (Amber/Bunker) require explicit user approval for NIP-44 decrypt;
+      // users restore manually from Settings -> Data & Backup -> Import Data.
       if (await AsyncStorage.getItem(AUTO_RESTORE_KEY)) return;
-      if ((await UnifiedSigningService.getInstance().getAuthMethod()) !== 'nostr') return;
-
-      await GlobalNDKService.getInstance();
-      if (!(await GlobalNDKService.waitForMinimumConnection(1, 5000))) return;
-
-      const search = await this.searchForBackup();
-      if (search.error) return;
-      if (search.found && search.backup) {
-        const result = await this.importBackup(search.backup);
-        console.log(`[RestoreService] Auto-restore imported ${result.workoutsImported} workouts`);
-      }
-      await AsyncStorage.setItem(AUTO_RESTORE_KEY, String(Date.now()));
+      return;
     } catch (error) {
-      console.warn('[RestoreService] Auto-restore failed (silent):', error);
+      console.warn('[RestoreService] Auto-restore check skipped:', error);
     }
   }
 

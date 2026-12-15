@@ -12,6 +12,7 @@ import { NDKEvent } from '@nostr-dev-kit/ndk';
 import type { NDKSigner } from '@nostr-dev-kit/ndk';
 import Constants from 'expo-constants';
 import { withTimeout, NOSTR_TIMEOUTS } from '../../utils/nostrTimeout';
+import { securityRateLimiter } from '../../utils/security';
 import {
   buildRouteMapEvent33301,
   buildRun1301,
@@ -43,6 +44,10 @@ export class WorkoutPublishingService {
     signer: NDKSigner,
     _userId: string
   ): Promise<WorkoutPublishResult> {
+    if (!securityRateLimiter.allow('nostr_workout_publish', 5, 60_000)) {
+      console.warn('[WorkoutPublishing] Rate limit reached — wait before publishing again');
+      return { success: false };
+    }
     const eventId = await this.publishWorkout1301(workout, signer);
     if (!eventId) {
       return { success: false };
@@ -72,12 +77,10 @@ export class WorkoutPublishingService {
       ndkEvent.tags = tags;
       ndkEvent.created_at = createdAt;
 
-      const isAmberSigner =
-        signer.constructor.name === 'AmberNDKSigner' ||
-        (signer as any).AMBER_TIMEOUT_MS !== undefined;
+      // All Kratos signers are external (Amber NIP-55 / Bunker NIP-46)
       await withTimeout(
         ndkEvent.sign(signer),
-        isAmberSigner ? NOSTR_TIMEOUTS.SIGN_AMBER : NOSTR_TIMEOUTS.SIGN,
+        NOSTR_TIMEOUTS.SIGN_AMBER,
         'Workout 1301 signing'
       );
 
@@ -124,12 +127,9 @@ export class WorkoutPublishingService {
       ndkEvent.tags = built.tags;
       ndkEvent.created_at = built.createdAt;
 
-      const isAmberSigner =
-        signer.constructor.name === 'AmberNDKSigner' ||
-        (signer as any).AMBER_TIMEOUT_MS !== undefined;
       await withTimeout(
         ndkEvent.sign(signer),
-        isAmberSigner ? NOSTR_TIMEOUTS.SIGN_AMBER : NOSTR_TIMEOUTS.SIGN,
+        NOSTR_TIMEOUTS.SIGN_AMBER,
         'Route map 33301 signing'
       );
 

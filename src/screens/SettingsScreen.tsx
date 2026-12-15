@@ -86,8 +86,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
 
           <PasswordSection
-            userNsec={state.userNsec}
-            onBackupPassword={state.handleBackupPassword}
+            signerType={state.signerType}
             hasNpub={!!state.userNpub}
             onCopyNpub={state.handleCopyNpub}
             onCopyAgentPrompt={state.handleCopyAgentPrompt}

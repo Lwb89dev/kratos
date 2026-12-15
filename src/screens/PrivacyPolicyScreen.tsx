@@ -36,20 +36,16 @@ export const PrivacyPolicyScreen: React.FC<{ navigation: any }> = ({
 
   const policySections = [
     {
-      title: '1. Encrypted on-device vault',
-      content: `• Your workouts & GPS routes: every session and recorded route is stored locally encrypted at rest via AndroidKeyStore AES-256-GCM before anything is ever shared.
+      title: '1. Zero-plaintext encrypted storage',
+      content: `• Everything stored on this phone — workouts, GPS routes, crash-recovery checkpoints, preferences, caches, and NIP-46 pairing metadata — is encrypted at rest with hardware-backed AndroidKeyStore AES-256-GCM (owner-only 0600/0700 permissions, cloud & device-to-device backups disabled, FLAG_SECURE screen privacy).
 
-• Your nsec: if you generate or import a local key, it stays in Android hardware-backed secure storage. External signers (Amber NIP-55) keep your key completely outside Kratos.
-
-• Settings: your preferences stay strictly on this phone.`,
+• Zero nsec inside Kratos: Kratos NEVER accepts, generates, or stores your Nostr private key. Signing runs exclusively via Amber (NIP-55, package-pinned) or a remote NIP-46 Bunker.`,
     },
     {
-      title: '2. What is public (opt-in)',
-      content: `• Published workouts: when you choose to publish a workout, it becomes a public Nostr NIP-101e note (kind 1301) with distance, time, pace/speed, elevation, terrain, and calories.
+      title: '2. Pre-publish preview & anti-doxxing',
+      content: `• Nothing is ever published automatically. Before every Nostr publish, Kratos shows a full public post preview.
 
-• Optional Route Map (kind 33301): you control the "Include Route Map on Nostr" switch on every workout summary. Turn it OFF to strip all GPS coordinates and publish stats only.
-
-• Deleting: once published to public Nostr relays, events may be retained by relays and cannot be reliably removed.`,
+• Route Map sharing (kind 33301) is OFF by default. If you toggle it ON, the preview renders your exact 2D map with an explicit location/doxxing warning before signing so you never accidentally reveal your home or workplace.`,
     },
     {
       title: '3. Encrypted Nostr backup',
@@ -71,7 +67,7 @@ The app talks directly to public Nostr relays and open map tile servers (OpenStr
     },
     {
       title: '7. Deleting your account',
-      content: `Settings > Delete Account removes your nsec and wipes this account's encrypted local workout vault from this phone. Events already published to Nostr stay on relays.`,
+      content: `Settings > Delete Account disconnects your Amber / Bunker session and permanently wipes this account's encrypted local vault from this phone. Events already published to Nostr stay on relays.`,
     },
     {
       title: '8. Open source & contact',

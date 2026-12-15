@@ -41,26 +41,47 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
     private const val TAG_BITS = 128
     private const val MIN_ENVELOPE_BYTES = 1 + NONCE_BYTES + TAG_BITS / 8
     private const val MAX_PLAINTEXT_BYTES = 16 * 1024 * 1024 // 16 MB per vault file
-    private val KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
+    private const val MAX_KEY_LENGTH = 256
+    private val FILE_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     private val KEYSTORE_LOCK = Any()
     private val VAULT_IO_LOCK = Any()
   }
 
   override fun getName(): String = MODULE_NAME
 
+  private fun hardenOwnerOnly(file: File, isDir: Boolean = false) {
+    file.setReadable(false, false)
+    file.setWritable(false, false)
+    file.setExecutable(false, false)
+    file.setReadable(true, true)
+    file.setWritable(true, true)
+    if (isDir) {
+      file.setExecutable(true, true)
+    }
+  }
+
   private fun vaultDir(): File {
     val dir = File(reactContext.applicationContext.filesDir, "kratos_vault")
-    if (!dir.exists()) dir.mkdirs()
+    if (!dir.exists()) {
+      dir.mkdirs()
+    }
+    hardenOwnerOnly(dir, isDir = true)
     return dir
   }
 
   private fun safeFileFor(key: String): File {
-    require(KEY_PATTERN.matches(key)) { "Invalid vault key" }
+    require(FILE_KEY_PATTERN.matches(key)) { "Invalid vault file key" }
     val sanitized = key.replace(":", "_")
     val dir = vaultDir().canonicalFile
     val target = File(dir, "$sanitized.enc").canonicalFile
     require(target.parentFile == dir) { "Vault path escape rejected" }
     return target
+  }
+
+  private fun validateCryptoKey(key: String) {
+    require(key.isNotEmpty() && key.length <= MAX_KEY_LENGTH && !key.contains('\u0000')) {
+      "Invalid crypto key"
+    }
   }
 
   private fun associatedData(key: String): ByteArray =
@@ -137,7 +158,7 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun encrypt(key: String, plaintext: String, promise: Promise) {
     try {
-      require(KEY_PATTERN.matches(key)) { "Invalid key" }
+      validateCryptoKey(key)
       promise.resolve(encryptString(key, plaintext))
     } catch (e: Exception) {
       promise.reject("E_ENCRYPT", e.message, e)
@@ -147,7 +168,7 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun decrypt(key: String, ciphertext: String, promise: Promise) {
     try {
-      require(KEY_PATTERN.matches(key)) { "Invalid key" }
+      validateCryptoKey(key)
       promise.resolve(decryptString(key, ciphertext))
     } catch (e: Exception) {
       promise.reject("E_DECRYPT", e.message, e)
@@ -163,10 +184,12 @@ class KratosCryptoModule(private val reactContext: ReactApplicationContext) :
         val tmp = File(file.parentFile, "${file.name}.${System.nanoTime()}.tmp")
         try {
           tmp.writeText(encrypted, Charsets.UTF_8)
+          hardenOwnerOnly(tmp)
           if (!tmp.renameTo(file)) {
             file.writeText(encrypted, Charsets.UTF_8)
             tmp.delete()
           }
+          hardenOwnerOnly(file)
         } finally {
           if (tmp.exists()) tmp.delete()
         }

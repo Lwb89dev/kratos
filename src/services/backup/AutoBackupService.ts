@@ -65,11 +65,8 @@ export class AutoBackupService {
     this.cancel();
 
     const authMethod = await this.getAuthMethod();
-    if (authMethod === 'amber') {
+    if (authMethod === 'amber' || authMethod === 'bunker') {
       this.pendingBackup = true;
-      console.log('[AutoBackup] Amber user -- deferring backup to next foreground');
-    } else if (authMethod === 'nostr') {
-      await this.runBackupIfEnabled();
     }
   }
 
@@ -90,7 +87,7 @@ export class AutoBackupService {
    */
   async runBackupInBackground(): Promise<void> {
     const authMethod = await this.getAuthMethod();
-    if (authMethod === 'amber') {
+    if (authMethod === 'amber' || authMethod === 'bunker') {
       this.pendingBackup = true;
       return;
     }
@@ -162,7 +159,7 @@ export class AutoBackupService {
     }
   }
 
-  private async getAuthMethod(): Promise<'nostr' | 'amber' | null> {
+  private async getAuthMethod(): Promise<'amber' | 'bunker' | null> {
     try {
       return await UnifiedSigningService.getInstance().getAuthMethod();
     } catch {

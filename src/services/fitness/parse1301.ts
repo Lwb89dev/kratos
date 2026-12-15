@@ -50,8 +50,18 @@ export function parse1301Event(event: Raw1301Event): NostrWorkout {
   }
 }
 
+const MAX_TAGS = 256;
+const MAX_SPLITS = 200;
+const MAX_DISTANCE_M = 500_000;
+const MAX_DURATION_S = 604_800; // 7 days
+const MAX_ELEVATION_M = 30_000;
+const MAX_CALORIES = 50_000;
+
+const clampNum = (n: number, min: number, max: number): number =>
+  Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+
 function parseTags(event: Raw1301Event): NostrWorkout {
-  const tags = event.tags || [];
+  const tags = Array.isArray(event.tags) ? event.tags.slice(0, MAX_TAGS) : [];
   let workoutType = 'unknown';
   let duration = 0;
   let distance = 0;
@@ -68,10 +78,12 @@ function parseTags(event: Raw1301Event): NostrWorkout {
   let elevationLoss = 0;
   let pace = 0; // seconds per km
   const splits: Split[] = [];
-  const splitPaces: Record<number, number> = {}; // Temporary storage for split paces
+  const splitsByNum = new Map<number, Split>();
+  const splitPaces = new Map<number, number>(); // Safe Map (immune to prototype pollution)
 
   // Parse tags with support for both runstr and other formats
   for (const tag of tags) {
+    if (!Array.isArray(tag) || typeof tag[0] !== 'string') continue;
     // Exercise/activity type - support multiple tag names
     if (tag[0] === 'exercise' && tag[1]) workoutType = tag[1];
     if (tag[0] === 'type' && tag[1]) workoutType = tag[1];
@@ -168,38 +180,44 @@ function parseTags(event: Raw1301Event): NostrWorkout {
     }
 
     // NEW: Split elapsed time parsing (format: ['split', '1', '00:05:12'])
-    if (tag[0] === 'split' && tag[1] && tag[2]) {
-      const splitNum = parseInt(tag[1]);
+    if (tag[0] === 'split' && tag[1] && tag[2] && splits.length < MAX_SPLITS) {
+      const splitNum = parseInt(tag[1], 10);
+      if (!Number.isFinite(splitNum) || splitNum <= 0 || splitNum > MAX_SPLITS) continue;
       const elapsedStr = tag[2];
       let elapsedTime = 0;
       if (elapsedStr.includes(':')) {
-        const parts = elapsedStr.split(':').map((p: string) => parseInt(p) || 0);
+        const parts = elapsedStr.split(':').map((p: string) => parseInt(p, 10) || 0);
         if (parts.length === 3) {
           elapsedTime = parts[0] * 3600 + parts[1] * 60 + parts[2];
         } else if (parts.length === 2) {
           elapsedTime = parts[0] * 60 + parts[1];
         }
       } else {
-        elapsedTime = parseInt(elapsedStr) || 0;
+        elapsedTime = parseInt(elapsedStr, 10) || 0;
       }
-      // Store basic split data (pace will be merged later)
-      const prevSplit = splits.find(s => s.number === splitNum - 1);
+      elapsedTime = clampNum(elapsedTime, 0, MAX_DURATION_S);
+      // O(1) lookup via Map instead of O(N) splits.find() (prevents algorithmic DoS)
+      const prevSplit = splitsByNum.get(splitNum - 1);
       const prevElapsed = prevSplit ? prevSplit.elapsedTime : 0;
-      splits.push({
+      const splitObj: Split = {
         number: splitNum,
         distanceKm: splitNum,
         elapsedTime,
-        splitTime: elapsedTime - prevElapsed,
+        splitTime: Math.max(0, elapsedTime - prevElapsed),
         pace: 0, // Will be set from split_pace or calculated
         timestamp: 0,
-      });
+      };
+      splits.push(splitObj);
+      splitsByNum.set(splitNum, splitObj);
     }
 
     // NEW: Split pace parsing (format: ['split_pace', '1', '312'])
     if (tag[0] === 'split_pace' && tag[1] && tag[2]) {
-      const splitNum = parseInt(tag[1]);
-      const splitPace = parseInt(tag[2]) || 0;
-      splitPaces[splitNum] = splitPace;
+      const splitNum = parseInt(tag[1], 10);
+      const splitPace = clampNum(parseInt(tag[2], 10) || 0, 0, 86_400);
+      if (Number.isFinite(splitNum) && splitNum > 0 && splitNum <= MAX_SPLITS) {
+        splitPaces.set(splitNum, splitPace);
+      }
     }
 
     // Source identification (to identify RUNSTR posts and manual entries)
@@ -217,13 +235,21 @@ function parseTags(event: Raw1301Event): NostrWorkout {
     }
   }
 
+  // Clamp numeric metrics against malformed/adversarial relay payloads
+  duration = clampNum(duration, 0, MAX_DURATION_S);
+  distance = clampNum(distance, 0, MAX_DISTANCE_M);
+  calories = clampNum(calories, 0, MAX_CALORIES);
+  elevationGain = clampNum(elevationGain, 0, MAX_ELEVATION_M);
+  elevationLoss = clampNum(elevationLoss, 0, MAX_ELEVATION_M);
+  pace = clampNum(pace, 0, 86_400);
+
   // Merge split paces into splits
   for (const split of splits) {
-    if (splitPaces[split.number]) {
-      split.pace = splitPaces[split.number];
+    const mappedPace = splitPaces.get(split.number);
+    if (mappedPace) {
+      split.pace = mappedPace;
     } else if (split.splitTime > 0) {
-      // Calculate pace from splitTime if not provided
-      split.pace = split.splitTime; // For 1km splits, splitTime = pace
+      split.pace = split.splitTime;
     }
   }
   // Sort splits by number

@@ -430,22 +430,22 @@ class KratosLocationModule(private val reactContext: ReactApplicationContext) :
     }
     try {
       val timeIntervalMs = if (options != null && options.hasKey("timeInterval")) {
-        options.getDouble("timeInterval").toLong()
+        options.getDouble("timeInterval").toLong().coerceIn(1000L, 60_000L)
       } else {
         1000L
       }
       val minDistanceM = if (options != null && options.hasKey("distanceInterval")) {
-        options.getDouble("distanceInterval").toFloat()
+        options.getDouble("distanceInterval").toFloat().coerceIn(0f, 1000f)
       } else {
         0f
       }
       val title = if (options != null && options.hasKey("notificationTitle")) {
-        options.getString("notificationTitle")
+        options.getString("notificationTitle")?.take(80) ?: "Kratos"
       } else {
         "Kratos"
       }
       val body = if (options != null && options.hasKey("notificationBody")) {
-        options.getString("notificationBody")
+        options.getString("notificationBody")?.take(160) ?: "Tracking workout via AOSP GPS..."
       } else {
         "Tracking workout via AOSP GPS..."
       }

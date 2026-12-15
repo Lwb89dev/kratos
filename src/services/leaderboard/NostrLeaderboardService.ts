@@ -28,6 +28,13 @@ import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
 import { parse1301Event } from '../fitness/parse1301';
 import { isMovementWorkout } from '../../utils/isRunningWorkout';
 import {
+  isSafeHttpsUrl,
+  isValidHex64,
+  safeJsonParse,
+  sanitizeText,
+  securityRateLimiter,
+} from '../../utils/security';
+import {
   RACES,
   rankRace,
   formatRaceTime,
@@ -61,14 +68,29 @@ const CACHE_KEY = 'leaderboard:weekly';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // paint-only; refreshed on every visit
 const GRACE_MS = 600; // wait after the first relay finishes, for the others
 const CAP_MS = 4000; // never wait longer than this
+const MAX_RELAY_EVENTS = 500; // hard cap against relay flood / OOM DoS
+const MAX_EVENT_CONTENT_BYTES = 16_384;
+
+function isTrustedRelayEvent(e: NDKEvent): boolean {
+  if (!isValidHex64(e.id) || !isValidHex64(e.pubkey)) return false;
+  if (typeof e.content === 'string' && e.content.length > MAX_EVENT_CONTENT_BYTES) return false;
+  if (Array.isArray(e.tags) && e.tags.length > 256) return false;
+  try {
+    return e.verifySignature(false) === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Ask each relay in the pool separately and return shortly after the first
- * one sends EOSE (or at the cap). Relays still connecting get the query as
- * soon as they connect; a slow one just misses the cut. Deduped by event id.
- * Filters must carry a `limit`: these relays return nothing without one.
+ * one sends EOSE (or at the cap). Hard-capped & signature-verified to prevent
+ * relay flood DoS and forged leaderboard entries.
  */
-async function fetchFromFastestRelays(filter: NDKFilter): Promise<NDKEvent[]> {
+async function fetchFromFastestRelays(
+  filter: NDKFilter,
+  maxEvents: number = MAX_RELAY_EVENTS
+): Promise<NDKEvent[]> {
   const ndk = await GlobalNDKService.getInstance();
   const urls = [...ndk.pool.relays.keys()];
   if (urls.length === 0) return [];
@@ -92,7 +114,16 @@ async function fetchFromFastestRelays(filter: NDKFilter): Promise<NDKEvent[]> {
     };
     const cap = setTimeout(finish, CAP_MS);
     for (const sub of subs) {
-      sub.on('event', (e: NDKEvent) => events.set(e.id, e));
+      sub.on('event', (e: NDKEvent) => {
+        if (done || events.size >= maxEvents) {
+          finish();
+          return;
+        }
+        if (events.has(e.id)) return;
+        if (!isTrustedRelayEvent(e)) return;
+        events.set(e.id, e);
+        if (events.size >= maxEvents) finish();
+      });
       sub.once('eose', () => setTimeout(finish, GRACE_MS));
     }
   });
@@ -108,26 +139,30 @@ async function fetchProfiles(
   pubkeys: string[]
 ): Promise<Map<string, { name?: string; picture?: string }>> {
   const profiles = new Map<string, { name?: string; picture?: string; at: number }>();
-  if (pubkeys.length === 0) return profiles;
-  const events = await fetchFromFastestRelays({
-    kinds: [0 as NDKKind],
-    authors: pubkeys,
-    limit: pubkeys.length * 3,
-  });
+  const safePubkeys = pubkeys.filter(isValidHex64).slice(0, 100);
+  if (safePubkeys.length === 0) return profiles;
+  const events = await fetchFromFastestRelays(
+    {
+      kinds: [0 as NDKKind],
+      authors: safePubkeys,
+      limit: safePubkeys.length * 2,
+    },
+    250
+  );
   for (const e of events) {
     const at = e.created_at ?? 0;
     if ((profiles.get(e.pubkey)?.at ?? -1) >= at) continue;
-    try {
-      const c = JSON.parse(e.content || '{}');
-      const name = c.display_name || c.displayName || c.name;
-      profiles.set(e.pubkey, {
-        name: typeof name === 'string' && name.trim() ? name.trim() : undefined,
-        picture: typeof c.picture === 'string' ? c.picture : undefined,
-        at,
-      });
-    } catch {
-      // unreadable profile: fall back to a short npub
-    }
+    const c = safeJsonParse<Record<string, unknown>>(e.content || '{}', 8192);
+    if (!c || typeof c !== 'object') continue;
+    const rawName = c.display_name || c.displayName || c.name;
+    const cleanName = sanitizeText(rawName, 48);
+    const safePicture =
+      typeof c.picture === 'string' && isSafeHttpsUrl(c.picture) ? c.picture.trim() : undefined;
+    profiles.set(e.pubkey, {
+      name: cleanName || undefined,
+      picture: safePicture,
+      at,
+    });
   }
   return profiles;
 }
@@ -156,16 +191,19 @@ class NostrLeaderboardServiceClass {
     return cached && cached.weekStart === startOfWeekSeconds() ? cached : null;
   }
 
-  /** Fetch this week's notes and rebuild the board. Never throws. */
+  /** Fetch this week's notes and rebuild the board (rate-limited). Never throws. */
   async refresh(): Promise<WeeklyLeaderboard> {
     const weekStart = startOfWeekSeconds();
+    if (!securityRateLimiter.allow('leaderboard_refresh', 3, 30_000)) {
+      return (await this.getCached()) ?? { weekStart, boards: [] };
+    }
     try {
       const [events, localRuns] = await Promise.all([
         fetchFromFastestRelays({
           kinds: [1301 as NDKKind],
           '#t': ['Running', 'running'],
           since: weekStart,
-          limit: 1000,
+          limit: MAX_RELAY_EVENTS,
         }),
         localRunsThisWeek(weekStart),
       ]);

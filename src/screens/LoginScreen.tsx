@@ -1,9 +1,14 @@
 /**
- * LoginScreen - Kratos sovereign Nostr onboarding & authentication
- * Minimalist Spartan-Violet hero, instant local identity forge, Amber NIP-55, and nsec import.
+ * LoginScreen - Hardened External-Signer-Only Nostr Onboarding
+ *
+ * Security model:
+ * - Kratos NEVER accepts, generates, or stores an `nsec` private key.
+ * - Authentication is strictly via:
+ *   1. Amber (NIP-55 Android isolated signer, package-pinned)
+ *   2. Remote Bunker (NIP-46 `bunker://...` over validated `wss://` relays)
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -21,7 +26,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../styles/theme';
 import { useAuth } from '../contexts/AuthContext';
-import { validateNsec } from '../utils/nostr';
+import { AuthService } from '../services/auth/authService';
+import { validateBunkerUri } from '../utils/security';
 import { KratosBrandMark } from '../components/ui/KratosBrandMark';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -30,115 +36,84 @@ const IS_SMALL_DEVICE = SCREEN_HEIGHT < 720;
 interface LoginScreenProps {}
 
 export const LoginScreen: React.FC<LoginScreenProps> = () => {
-  const { signIn, signUp, signInWithAmber } = useAuth();
+  const { signInWithAmber, signInWithBunker } = useAuth();
   const insets = useSafeAreaInsets();
 
-  const [showInput, setShowInput] = useState(false);
-  const [nsecInput, setNsecInput] = useState('');
+  const [showBunkerInput, setShowBunkerInput] = useState(false);
+  const [bunkerInput, setBunkerInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [amberStage, setAmberStage] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [legacyNotice, setLegacyNotice] = useState<boolean>(false);
 
-  const handleShowInput = () => {
-    setShowInput(true);
-    setError(null);
-  };
-
-  const handleNsecChange = (text: string) => {
-    setNsecInput(text.trim());
-    if (error) setError(null);
-  };
-
-  const handleLogin = async () => {
-    if (!nsecInput) {
-      setError('Please enter your nsec key');
-      return;
-    }
-
-    if (!validateNsec(nsecInput)) {
-      setError('That is not a valid nsec. It should start with "nsec1".');
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const result = await signIn(nsecInput);
-      if (!result.success) {
-        setError(result.error || 'Authentication failed. Please try again.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unexpected error occurred');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSignUp = async () => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const result = await signUp();
-      if (!result.success) {
-        setError(result.error || 'Failed to create identity. Please try again.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An unexpected error occurred');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  useEffect(() => {
+    AuthService.consumeLegacyNsecPurgedNotice()
+      .then((hadLegacy) => {
+        if (hadLegacy) setLegacyNotice(true);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleAmberLogin = async () => {
     setIsLoading(true);
     setError(null);
-    setAmberStage('Opening Amber...');
+    setStatusMessage('Opening Amber (NIP-55)...');
 
     try {
       const result = await signInWithAmber();
       if (result.success) {
-        setAmberStage('Connected! Loading profile...');
+        setStatusMessage('Connected! Decrypting vault...');
       } else {
-        setAmberStage('');
+        setStatusMessage('');
         if (result.error?.includes('timeout')) {
-          setError(
-            'Amber request timed out.\nApprove the request in Amber and try again.'
-          );
+          setError('Amber request timed out. Approve the request in Amber and try again.');
         } else if (
           result.error?.includes('not installed') ||
           result.error?.includes('not found')
         ) {
           setError(
-            'Amber signer not found. Install Amber from F-Droid or GitHub.'
+            'Amber signer not found. Install Amber (com.greenart7c3.nostrsigner) from Zapstore, Obtainium, F-Droid, or GitHub.'
           );
         } else if (result.error?.includes('permission')) {
-          setError(
-            'Grant signing permissions in Amber so Kratos can sign your workouts.'
-          );
+          setError('Grant signing permissions in Amber so Kratos can sign your workouts.');
         } else {
           setError(result.error || 'Amber authentication failed. Please try again.');
         }
       }
     } catch (err) {
-      setAmberStage('');
-      const msg = err instanceof Error ? err.message : 'An unexpected error occurred';
-      setError(
-        msg.includes('Could not open Amber')
-          ? 'Could not open Amber. Ensure Amber is installed with a configured key.'
-          : msg
-      );
+      setStatusMessage('');
+      setError(err instanceof Error ? err.message : 'Amber authentication failed.');
     } finally {
       setIsLoading(false);
-      setTimeout(() => setAmberStage(''), 2000);
+      setTimeout(() => setStatusMessage(''), 2000);
     }
   };
 
-  const handleBack = () => {
-    setShowInput(false);
-    setNsecInput('');
+  const handleBunkerLogin = async () => {
+    const check = validateBunkerUri(bunkerInput);
+    if (!check.valid) {
+      setError(check.error);
+      return;
+    }
+
+    setIsLoading(true);
     setError(null);
+    setStatusMessage('Handshaking with NIP-46 Bunker...');
+
+    try {
+      const result = await signInWithBunker(check.data.normalizedUri);
+      if (result.success) {
+        setStatusMessage('Bunker paired! Decrypting vault...');
+      } else {
+        setStatusMessage('');
+        setError(result.error || 'Could not connect to remote bunker.');
+      }
+    } catch (err) {
+      setStatusMessage('');
+      setError(err instanceof Error ? err.message : 'Bunker connection failed.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -169,34 +144,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
           {/* Hero Emblem */}
           <View style={styles.heroSection}>
             <KratosBrandMark
-              size={IS_SMALL_DEVICE ? 136 : 168}
+              size={IS_SMALL_DEVICE ? 132 : 164}
               showWordmark
-              subtitle="SOVEREIGN MULTI-SPORT TRACKER"
+              subtitle="HARDENED AOSP MULTI-SPORT TRACKER"
             />
 
             <View style={styles.pillRow}>
               <View style={styles.featurePill}>
                 <Ionicons name="shield-checkmark-outline" size={13} color={theme.colors.violetBright} />
-                <Text style={styles.featurePillText}>Zero GMS</Text>
+                <Text style={styles.featurePillText}>Zero nsec</Text>
               </View>
               <View style={styles.featurePill}>
-                <Ionicons name="compass-outline" size={13} color={theme.colors.violetBright} />
-                <Text style={styles.featurePillText}>10 Sports</Text>
+                <Ionicons name="lock-closed-outline" size={13} color={theme.colors.violetBright} />
+                <Text style={styles.featurePillText}>AES-256-GCM</Text>
               </View>
               <View style={styles.featurePill}>
                 <Ionicons name="watch-outline" size={13} color={theme.colors.violetBright} />
-                <Text style={styles.featurePillText}>SpellboundOS</Text>
+                <Text style={styles.featurePillText}>Zero GMS</Text>
               </View>
             </View>
           </View>
 
+          {legacyNotice && (
+            <View style={styles.noticeBox}>
+              <Ionicons name="shield-outline" size={18} color={theme.colors.gold} />
+              <Text style={styles.noticeText}>
+                Security upgrade: local nsec storage has been permanently removed and erased.
+                Reconnect your identity with Amber or a NIP-46 Bunker — your encrypted workouts are safe.
+              </Text>
+            </View>
+          )}
+
           {/* Authentication Card */}
           <View style={styles.authCard}>
-            {!showInput ? (
+            {!showBunkerInput ? (
               <View style={styles.actionStack}>
-                {/* Primary CTA — Forge instant local Nostr identity */}
+                {/* Primary CTA — Amber NIP-55 Signer */}
                 <TouchableOpacity
-                  onPress={handleSignUp}
+                  onPress={handleAmberLogin}
                   activeOpacity={0.85}
                   disabled={isLoading}
                   style={styles.primaryBtnWrapper}
@@ -207,56 +192,49 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
                     end={{ x: 1, y: 1 }}
                     style={styles.primaryBtn}
                   >
-                    {isLoading && !amberStage ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    {isLoading && statusMessage ? (
+                      <View style={styles.inlineLoading}>
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>{statusMessage}</Text>
+                      </View>
                     ) : (
                       <>
-                        <Ionicons name="flash" size={20} color="#FFFFFF" />
-                        <Text style={styles.primaryBtnText}>Start Training</Text>
+                        <Ionicons name="key" size={20} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>Sign in with Amber</Text>
                       </>
                     )}
                   </LinearGradient>
                 </TouchableOpacity>
                 <Text style={styles.ctaCaption}>
-                  Generates a local Nostr key on-device. No account, no cloud.
+                  NIP-55 hardware-isolated signer. Your private key never touches Kratos.
                 </Text>
 
                 <View style={styles.divider}>
                   <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>EXISTING NOSTR KEY</Text>
+                  <Text style={styles.dividerText}>OR REMOTE SIGNER</Text>
                   <View style={styles.dividerLine} />
                 </View>
 
-                {/* Amber NIP-55 Signer */}
+                {/* Secondary CTA — NIP-46 Bunker */}
                 <TouchableOpacity
                   style={styles.secondaryBtn}
-                  onPress={handleAmberLogin}
+                  onPress={() => {
+                    setShowBunkerInput(true);
+                    setError(null);
+                  }}
                   disabled={isLoading}
                   activeOpacity={0.8}
                 >
-                  {isLoading && amberStage ? (
-                    <View style={styles.inlineLoading}>
-                      <ActivityIndicator size="small" color={theme.colors.violetBright} />
-                      <Text style={styles.secondaryBtnText}>{amberStage}</Text>
-                    </View>
-                  ) : (
-                    <>
-                      <Ionicons name="key-outline" size={18} color={theme.colors.gold} />
-                      <Text style={styles.secondaryBtnText}>Sign in with Amber (NIP-55)</Text>
-                    </>
-                  )}
+                  <Ionicons name="server-outline" size={18} color={theme.colors.violetBright} />
+                  <Text style={styles.secondaryBtnText}>Connect NIP-46 Bunker</Text>
                 </TouchableOpacity>
 
-                {/* Direct nsec sign in */}
-                <TouchableOpacity
-                  style={styles.ghostBtn}
-                  onPress={handleShowInput}
-                  disabled={isLoading}
-                  activeOpacity={0.75}
-                >
-                  <Ionicons name="lock-closed-outline" size={16} color={theme.colors.textSecondary} />
-                  <Text style={styles.ghostBtnText}>Import nsec key</Text>
-                </TouchableOpacity>
+                <View style={styles.securityFootnote}>
+                  <Ionicons name="lock-closed" size={12} color={theme.colors.success} />
+                  <Text style={styles.securityFootnoteText}>
+                    Direct nsec paste is disabled by design to prevent key exfiltration.
+                  </Text>
+                </View>
 
                 {error && (
                   <View style={styles.errorBox}>
@@ -268,27 +246,38 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
             ) : (
               <View style={styles.inputStack}>
                 <View style={styles.inputHeader}>
-                  <TouchableOpacity style={styles.backPill} onPress={handleBack}>
+                  <TouchableOpacity
+                    style={styles.backPill}
+                    onPress={() => {
+                      setShowBunkerInput(false);
+                      setBunkerInput('');
+                      setError(null);
+                    }}
+                  >
                     <Ionicons name="arrow-back" size={18} color={theme.colors.text} />
                     <Text style={styles.backText}>Back</Text>
                   </TouchableOpacity>
                 </View>
 
-                <Text style={styles.inputTitle}>Import Nostr Key</Text>
+                <Text style={styles.inputTitle}>Connect NIP-46 Bunker</Text>
                 <Text style={styles.inputSubtitle}>
-                  Stored encrypted in Android Keystore. Never leaves your phone.
+                  Paste your bunker:// URI from nsecBunker, Amber remote, or Primal/Keycast. Only
+                  encrypted wss:// public relays are accepted.
                 </Text>
 
                 <TextInput
                   style={[styles.textInput, error && styles.textInputError]}
-                  value={nsecInput}
-                  onChangeText={handleNsecChange}
-                  placeholder="nsec1..."
+                  value={bunkerInput}
+                  onChangeText={(t) => {
+                    setBunkerInput(t.trim());
+                    if (error) setError(null);
+                  }}
+                  placeholder="bunker://<64-hex-pubkey>?relay=wss://...&secret=..."
                   placeholderTextColor={theme.colors.textDark}
-                  secureTextEntry={true}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  multiline={false}
+                  multiline={true}
+                  numberOfLines={3}
                   editable={!isLoading}
                 />
 
@@ -300,12 +289,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
                 )}
 
                 <TouchableOpacity
-                  onPress={handleLogin}
-                  disabled={!nsecInput || isLoading}
+                  onPress={handleBunkerLogin}
+                  disabled={!bunkerInput || isLoading}
                   activeOpacity={0.85}
                   style={[
                     styles.primaryBtnWrapper,
-                    (!nsecInput || isLoading) && styles.btnDisabled,
+                    (!bunkerInput || isLoading) && styles.btnDisabled,
                   ]}
                 >
                   <LinearGradient
@@ -317,10 +306,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
                     {isLoading ? (
                       <View style={styles.inlineLoading}>
                         <ActivityIndicator size="small" color="#FFFFFF" />
-                        <Text style={styles.primaryBtnText}>Authenticating...</Text>
+                        <Text style={styles.primaryBtnText}>
+                          {statusMessage || 'Connecting...'}
+                        </Text>
                       </View>
                     ) : (
-                      <Text style={styles.primaryBtnText}>Unlock Identity</Text>
+                      <Text style={styles.primaryBtnText}>Pair Bunker Signer</Text>
                     )}
                   </LinearGradient>
                 </TouchableOpacity>
@@ -329,7 +320,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = () => {
           </View>
 
           <Text style={styles.footerNote}>
-            Pure AOSP GPS • NIP-101e Open Protocol • MIT Open Source
+            Pure AOSP GPS • External Signers Only • AES-256-GCM Encrypted Storage
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -352,7 +343,7 @@ const styles = StyleSheet.create({
   },
   heroSection: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   pillRow: {
     flexDirection: 'row',
@@ -377,6 +368,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.textSecondary,
     letterSpacing: 0.4,
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
+    marginBottom: 14,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#FDE68A',
+    lineHeight: 17,
   },
   authCard: {
     backgroundColor: theme.colors.cardBackground,
@@ -409,12 +417,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
+    paddingHorizontal: 14,
   },
   primaryBtnText: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   ctaCaption: {
     fontSize: 12,
@@ -425,7 +434,7 @@ const styles = StyleSheet.create({
   divider: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 6,
+    marginVertical: 4,
   },
   dividerLine: {
     flex: 1,
@@ -455,18 +464,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.text,
   },
-  ghostBtn: {
-    height: 44,
-    borderRadius: 12,
+  securityFootnote: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
+    marginTop: 4,
   },
-  ghostBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: theme.colors.textSecondary,
+  securityFootnoteText: {
+    fontSize: 11,
+    color: theme.colors.textMuted,
+    textAlign: 'center',
   },
   inputStack: {
     gap: 12,
@@ -492,13 +500,13 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   inputTitle: {
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '800',
     color: theme.colors.textBright,
     marginTop: 4,
   },
   inputSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
     color: theme.colors.textMuted,
     lineHeight: 18,
   },
@@ -507,11 +515,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.borderStrong,
     borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 13,
     color: theme.colors.text,
-    marginTop: 4,
+    minHeight: 74,
+    textAlignVertical: 'top',
   },
   textInputError: {
     borderColor: theme.colors.error,
@@ -536,9 +545,9 @@ const styles = StyleSheet.create({
   },
   errorText: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 12,
     color: '#FCA5A5',
-    lineHeight: 18,
+    lineHeight: 17,
   },
   footerNote: {
     marginTop: 22,

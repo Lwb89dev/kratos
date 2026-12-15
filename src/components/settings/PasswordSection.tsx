@@ -1,6 +1,6 @@
 /**
- * PasswordSection - "Nostr Keys" accordion for SettingsScreen: back up the
- * nsec, copy the npub, and hand the npub to an AI agent.
+ * PasswordSection - External Signer Identity & Public npub section for SettingsScreen
+ * (Zero local nsec storage or private key clipboard exposure)
  */
 
 import React from 'react';
@@ -13,38 +13,35 @@ import { Ionicons } from '@expo/vector-icons';
 import { settingsStyles as styles } from '../../screens/settingsStyles';
 
 interface PasswordSectionProps {
-  userNsec: string | null;
+  signerType: 'amber' | 'bunker' | null;
   hasNpub: boolean;
-  onBackupPassword: () => void;
   onCopyNpub: () => void;
   onCopyAgentPrompt: () => void;
 }
 
-const icon = (name: keyof typeof Ionicons.glyphMap) => (
+const icon = (name: keyof typeof Ionicons.glyphMap, color: string = theme.colors.textMuted) => (
   <View style={styles.securityIcon}>
-    <Ionicons name={name} size={20} color={theme.colors.textMuted} />
+    <Ionicons name={name} size={20} color={color} />
   </View>
 );
 
 export const PasswordSection: React.FC<PasswordSectionProps> = ({
-  userNsec,
+  signerType,
   hasNpub,
-  onBackupPassword,
   onCopyNpub,
   onCopyAgentPrompt,
 }) => (
   <View style={styles.section}>
-    <SettingsAccordion title="NOSTR KEYS" defaultExpanded={false}>
+    <SettingsAccordion title="NOSTR SIGNER & IDENTITY" defaultExpanded={false}>
       <Card style={styles.accordionCard}>
         <SettingItem
-          title="Back up nsec"
-          subtitle={
-            userNsec
-              ? 'Your private key. Keep it safe, never share it'
-              : 'Held by your signer, not stored in Kratos'
+          title={
+            signerType === 'bunker'
+              ? 'Remote Signer (NIP-46 Bunker)'
+              : 'External Signer (Amber NIP-55)'
           }
-          onPress={onBackupPassword}
-          rightElement={icon('lock-closed')}
+          subtitle="Private key stays isolated outside Kratos. Zero local nsec stored."
+          rightElement={icon('shield-checkmark', theme.colors.success)}
         />
         <SettingItem
           title="Copy npub"
@@ -55,7 +52,7 @@ export const PasswordSection: React.FC<PasswordSectionProps> = ({
         {hasNpub && (
           <SettingItem
             title="Share runs with your AI agent"
-            subtitle="Copies a prompt with your npub. Your agent reads your published runs from Nostr with the runstr-fitness skill"
+            subtitle="Copies a prompt with your public npub only (never private keys)"
             onPress={onCopyAgentPrompt}
             rightElement={icon('sparkles-outline')}
           />

@@ -4,6 +4,7 @@ import expo.modules.splashscreen.SplashScreenManager
 
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -16,6 +17,8 @@ class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     SplashScreenManager.registerOnActivity(this)
     super.onCreate(null)
+    // Prevent task-switcher thumbnails & third-party screen capture of GPS routes and private data
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   }
 
   override fun getMainComponentName(): String = "main"

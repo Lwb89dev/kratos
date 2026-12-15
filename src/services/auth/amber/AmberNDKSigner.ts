@@ -5,10 +5,12 @@
  */
 
 import { NDKSigner, NDKUser, NostrEvent, nip19 } from '@nostr-dev-kit/ndk';
-import * as Linking from 'expo-linking';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isValidSignatureHex } from '../../../utils/security';
+
+const AMBER_PACKAGE = 'com.greenart7c3.nostrsigner';
 
 export class AmberNDKSigner implements NDKSigner {
   private _pubkey: string | null = null;
@@ -53,7 +55,10 @@ export class AmberNDKSigner implements NDKSigner {
       });
 
       return await Promise.race([
-        IntentLauncher.startActivityAsync(action, options),
+        IntentLauncher.startActivityAsync(action, {
+          packageName: AMBER_PACKAGE,
+          ...options,
+        }),
         timeoutPromise,
       ]);
     } catch (error) {
@@ -66,8 +71,7 @@ export class AmberNDKSigner implements NDKSigner {
         errorMessage.includes('No app can perform this action')
       ) {
         throw new Error(
-          'Amber app not found. Please install Amber from Google Play Store:\n' +
-            'https://play.google.com/store/apps/details?id=com.greenart7c3.nostrsigner'
+          'Amber app not found. Install Amber (com.greenart7c3.nostrsigner) from Zapstore, Obtainium, F-Droid, or GitHub.'
         );
       }
 
@@ -137,17 +141,12 @@ export class AmberNDKSigner implements NDKSigner {
     console.log('[Amber] Requesting public key via Activity Result');
 
     try {
-      // Prepare permissions for Amber
+      // Prepare minimal least-privilege permissions for Amber (NIP-55)
       const permissions = [
         { type: 'sign_event', kind: 0 }, // Profile metadata
-        { type: 'sign_event', kind: 1 }, // Text notes
-        { type: 'sign_event', kind: 1301 }, // Workout events
-        { type: 'sign_event', kind: 30000 }, // Team member lists
-        { type: 'sign_event', kind: 30001 }, // Additional lists
-        { type: 'sign_event', kind: 30078 }, // Replaceable app data (backups)
-        { type: 'sign_event', kind: 33404 }, // Team events
-        { type: 'nip04_encrypt' },
-        { type: 'nip04_decrypt' },
+        { type: 'sign_event', kind: 1301 }, // NIP-101e workout events
+        { type: 'sign_event', kind: 33301 }, // Kratos opt-in route map events
+        { type: 'sign_event', kind: 30078 }, // Encrypted app data backup
         { type: 'nip44_encrypt' },
         { type: 'nip44_decrypt' },
       ];
@@ -275,7 +274,7 @@ export class AmberNDKSigner implements NDKSigner {
         // Per NIP-55: Check if user has permanently rejected this app
         if (result.extra?.rejected) {
           throw new Error(
-            'Signing permanently rejected in Amber. Please check Amber app settings to re-enable RUNSTR.'
+            'Signing permanently rejected in Amber. Re-enable Kratos in Amber settings.'
           );
         }
 
@@ -319,6 +318,9 @@ export class AmberNDKSigner implements NDKSigner {
         );
 
         if (sig) {
+          if (!isValidSignatureHex(sig)) {
+            throw new Error('Amber returned a malformed Schnorr signature');
+          }
           // Cache the event ID if Amber returned the full signed event
           if (signedEvent?.id && signedEvent?.sig) {
             this.lastSignedEvent = {
@@ -409,7 +411,7 @@ export class AmberNDKSigner implements NDKSigner {
         // Per NIP-55: Check if user has permanently rejected this app
         if (result.extra?.rejected) {
           throw new Error(
-            'Encryption permanently rejected in Amber. Please check Amber app settings to re-enable RUNSTR.'
+            'Encryption permanently rejected in Amber. Re-enable Kratos in Amber settings.'
           );
         }
 
@@ -474,7 +476,7 @@ export class AmberNDKSigner implements NDKSigner {
         // Per NIP-55: Check if user has permanently rejected this app
         if (result.extra?.rejected) {
           throw new Error(
-            'Decryption permanently rejected in Amber. Please check Amber app settings to re-enable RUNSTR.'
+            'Decryption permanently rejected in Amber. Re-enable Kratos in Amber settings.'
           );
         }
 

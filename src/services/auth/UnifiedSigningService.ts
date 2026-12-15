@@ -1,21 +1,23 @@
 /**
- * UnifiedSigningService - Unified signing for both nsec and Amber authentication
- * Detects authentication method and provides appropriate signer
- * Maintains backward compatibility with direct nsec access
+ * UnifiedSigningService - External-Signer-Only (Amber NIP-55 & Bunker NIP-46)
+ *
+ * Security Hardening:
+ * - Local `nsec` private key storage and signing have been REMOVED completely.
+ * - Kratos NEVER holds or accesses the user's Nostr private key.
+ * - All signing & NIP-44 encryption run exclusively through:
+ *   1. Amber (`com.greenart7c3.nostrsigner`, NIP-55 Android Intent signer)
+ *   2. Remote Bunker (`bunker://`, NIP-46 over validated `wss://` relays)
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { NDKPrivateKeySigner, type NDKSigner } from '@nostr-dev-kit/ndk';
+import type { NDKSigner, NostrEvent } from '@nostr-dev-kit/ndk';
 import { AmberNDKSigner } from './amber/AmberNDKSigner';
-import { nsecToPrivateKey } from '../../utils/nostr';
-import { getAuthenticationData } from '../../utils/nostrAuth';
-import type { NostrEvent } from '@nostr-dev-kit/ndk';
+import { BunkerAuthProvider } from './providers/bunkerAuthProvider';
 import { GlobalNDKService } from '../nostr/GlobalNDKService';
-import { SecureNsecStorage } from './SecureNsecStorage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 
-export type AuthMethod = 'nostr' | 'amber' | null;
+export type AuthMethod = 'amber' | 'bunker' | null;
 
 export interface SigningResult {
   success: boolean;
@@ -24,9 +26,10 @@ export interface SigningResult {
 }
 
 export interface AuthDebugInfo {
-  authMethod: 'nostr' | 'amber' | 'none';
+  authMethod: 'amber' | 'bunker' | 'none';
   hasNsec: boolean;
   hasAmberPubkey: boolean;
+  hasBunkerSession: boolean;
   storedAuthMethod: string | null;
   cachedAuthMethod: string | null;
   deviceInfo: {
@@ -39,8 +42,6 @@ export interface AuthDebugInfo {
 
 export class UnifiedSigningService {
   private static instance: UnifiedSigningService;
-  // Note: Signer is NOT cached - always created fresh from SecureStore
-  // This prevents stale signer issues after logout/login cycles
   private cachedAuthMethod: AuthMethod = null;
 
   private constructor() {}
@@ -53,17 +54,14 @@ export class UnifiedSigningService {
   }
 
   /**
-   * Get the current authentication method
-   * Returns 'nostr' (nsec paste), 'amber' (external signer), or null (not authenticated)
+   * Detect active external signer method ('amber', 'bunker', or null).
    */
   async getAuthMethod(): Promise<AuthMethod> {
     try {
-      // Check if we have a cached value
       if (this.cachedAuthMethod) {
         return this.cachedAuthMethod;
       }
 
-      // Check stored auth method
       const storedMethod = await AsyncStorage.getItem('@runstr:auth_method');
 
       if (storedMethod === 'amber') {
@@ -71,101 +69,59 @@ export class UnifiedSigningService {
         return 'amber';
       }
 
-      if (storedMethod === 'nostr') {
-        this.cachedAuthMethod = 'nostr';
-        return 'nostr';
+      if (storedMethod === 'bunker') {
+        const hasSession = await BunkerAuthProvider.hasStoredSession();
+        if (hasSession) {
+          this.cachedAuthMethod = 'bunker';
+          return 'bunker';
+        }
+        return null;
       }
 
-      // Backward compatibility: check if nsec exists (old users who don't have auth_method set)
-      // Uses SecureNsecStorage which handles migration from AsyncStorage
-      const hasNsec = await SecureNsecStorage.hasNsec();
-      if (hasNsec) {
-        // Auto-upgrade: set auth method for old users
-        await AsyncStorage.setItem('@runstr:auth_method', 'nostr');
-
-        // CRITICAL: Clear any leftover Amber data to prevent cross-contamination
-        // This ensures existing nsec users don't accidentally fall back to Amber
-        await AsyncStorage.removeItem('@runstr:amber_pubkey');
-
-        this.cachedAuthMethod = 'nostr';
-        console.log(
-          '✅ UnifiedSigningService: Auto-detected nostr auth method (SecureStore), cleared amber_pubkey'
-        );
-        return 'nostr';
-      }
-
-      // Check if Amber pubkey exists (for Amber users)
+      // Check fallback markers for external signers only (NEVER local nsec)
       const amberPubkey = await AsyncStorage.getItem('@runstr:amber_pubkey');
       if (amberPubkey) {
         this.cachedAuthMethod = 'amber';
         return 'amber';
       }
 
+      if (await BunkerAuthProvider.hasStoredSession()) {
+        this.cachedAuthMethod = 'bunker';
+        return 'bunker';
+      }
+
       return null;
     } catch (error) {
-      console.error(
-        'UnifiedSigningService: Error detecting auth method:',
-        error
-      );
+      console.error('UnifiedSigningService: Error detecting auth method:', error);
       return null;
     }
   }
 
   /**
-   * Get the appropriate signer based on authentication method
-   * Returns NDKPrivateKeySigner for nsec or AmberNDKSigner for Amber
-   *
-   * NOTE: Always creates a FRESH signer from SecureStore - no caching.
-   * This prevents stale signer issues after logout/login cycles.
+   * Obtain the active external signer (Amber NIP-55 or Bunker NIP-46).
    */
   async getSigner(): Promise<NDKSigner | null> {
     try {
       const authMethod = await this.getAuthMethod();
 
-      if (authMethod === 'nostr') {
-        // Always create FRESH signer from SecureStore nsec
-        // No caching - prevents stale signer after logout/login
-        const authData = await getAuthenticationData();
-        if (!authData?.nsec) {
-          throw new Error('No nsec found for nostr authentication');
-        }
-
-        // Convert nsec to hex private key
-        const hexPrivateKey = nsecToPrivateKey(authData.nsec);
-
-        // Create fresh NDKPrivateKeySigner from hex key
-        const signer = new NDKPrivateKeySigner(hexPrivateKey);
-
-        // Set signer on GlobalNDK instance for all Nostr operations
-        const ndk = await GlobalNDKService.getInstance();
-        ndk.signer = signer;
-
-        console.log(
-          '✅ UnifiedSigningService: Fresh signer created from SecureStore nsec'
-        );
-        return signer;
-      }
-
       if (authMethod === 'amber') {
-        // Create fresh AmberNDKSigner instance
         const signer = new AmberNDKSigner();
-
-        // Initialize signer
         await signer.blockUntilReady();
-
-        // Set signer on GlobalNDK instance for all Nostr operations
         const ndk = await GlobalNDKService.getInstance();
         ndk.signer = signer;
-
-        console.log(
-          '✅ UnifiedSigningService: Fresh AmberNDKSigner created'
-        );
         return signer;
       }
 
-      console.warn(
-        '⚠️ UnifiedSigningService: No authentication method available'
-      );
+      if (authMethod === 'bunker') {
+        const signer = await BunkerAuthProvider.restoreSigner();
+        if (!signer) {
+          throw new Error('Remote bunker session missing. Please sign in again.');
+        }
+        const ndk = await GlobalNDKService.getInstance();
+        ndk.signer = signer;
+        return signer;
+      }
+
       return null;
     } catch (error) {
       console.error('UnifiedSigningService: Error getting signer:', error);
@@ -173,201 +129,68 @@ export class UnifiedSigningService {
     }
   }
 
-  /**
-   * Sign a Nostr event using the appropriate signer
-   * Handles both nsec and Amber authentication automatically
-   */
   async signEvent(event: NostrEvent): Promise<string> {
-    try {
-      const signer = await this.getSigner();
-
-      if (!signer) {
-        throw new Error('No signer available. Please login first.');
-      }
-
-      const authMethod = await this.getAuthMethod();
-      console.log(
-        `🔐 UnifiedSigningService: Signing event (kind ${event.kind}) with ${authMethod}`
-      );
-
-      // Sign the event
-      const signature = await signer.sign(event);
-
-      console.log(`✅ UnifiedSigningService: Event signed successfully`);
-      return signature;
-    } catch (error) {
-      const authMethod = await this.getAuthMethod();
-
-      if (authMethod === 'amber') {
-        // Provide helpful Amber-specific error messages
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
-
-        // User rejected or canceled in Amber
-        if (
-          errorMessage.includes('rejected') ||
-          errorMessage.includes('canceled')
-        ) {
-          throw new Error(
-            'Signing request rejected in Amber. Please approve the request to continue.'
-          );
-        }
-
-        // Amber not installed
-        if (
-          errorMessage.includes('Could not open Amber') ||
-          errorMessage.includes('not found') ||
-          errorMessage.includes('No Activity found') ||
-          errorMessage.includes('ActivityNotFoundException')
-        ) {
-          throw new Error(
-            'Could not connect to Amber. Please ensure Amber app is installed and try again.'
-          );
-        }
-
-        // Timeout
-        if (
-          errorMessage.includes('timeout') ||
-          errorMessage.includes('timed out')
-        ) {
-          throw new Error(
-            'Amber response timed out. Please try again and respond promptly in Amber.'
-          );
-        }
-
-        // Permission denied
-        if (errorMessage.includes('permission')) {
-          throw new Error(
-            'Amber permission denied. Please check app permissions in Amber settings.'
-          );
-        }
-
-        // Amber crashed or stopped responding
-        if (
-          errorMessage.includes('crash') ||
-          errorMessage.includes('stopped')
-        ) {
-          throw new Error(
-            'Amber app crashed. Please restart Amber and try again.'
-          );
-        }
-
-        throw new Error(`Amber signing failed: ${errorMessage}`);
-      }
-
-      // Generic error for other auth methods
-      throw new Error(
-        `Event signing failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
+    const signer = await this.getSigner();
+    if (!signer) {
+      throw new Error('No external signer connected. Sign in with Amber or Bunker.');
     }
+    return signer.sign(event);
   }
 
-  /**
-   * Check if signing is available (user is authenticated)
-   */
   async canSign(): Promise<boolean> {
     try {
-      const authMethod = await this.getAuthMethod();
-      return authMethod !== null;
-    } catch (error) {
+      return (await this.getAuthMethod()) !== null;
+    } catch {
       return false;
     }
   }
 
-  /**
-   * Get user's public key (works for both nsec and Amber)
-   */
   async getUserPubkey(): Promise<string | null> {
     try {
       const signer = await this.getSigner();
       if (!signer) return null;
-
       const user = await signer.user();
       return user.pubkey;
-    } catch (error) {
-      console.error('UnifiedSigningService: Error getting user pubkey:', error);
+    } catch {
       return null;
     }
   }
 
-  /**
-   * Get user's npub (works for both nsec and Amber)
-   */
   async getUserNpub(): Promise<string | null> {
     try {
       const signer = await this.getSigner();
       if (!signer) return null;
-
       const user = await signer.user();
       return user.npub;
-    } catch (error) {
-      console.error('UnifiedSigningService: Error getting user npub:', error);
+    } catch {
       return null;
     }
   }
 
-  /**
-   * Clear cached auth method (call on logout or auth method change)
-   * Note: Signer is no longer cached - always created fresh from SecureStore
-   */
   clearCache(): void {
     this.cachedAuthMethod = null;
-    console.log('🗑️ UnifiedSigningService: Auth method cache cleared');
+    BunkerAuthProvider.disposeActive();
   }
 
   /**
-   * Get legacy hex private key (ONLY for nsec users, returns null for Amber)
-   * Used for backward compatibility with services that haven't been updated yet
+   * Always returns null — Kratos never stores or exposes raw private keys.
    */
-  async getLegacyPrivateKeyHex(): Promise<string | null> {
-    try {
-      const authMethod = await this.getAuthMethod();
-
-      if (authMethod === 'nostr') {
-        // Use SecureStore via getAuthenticationData
-        const authData = await getAuthenticationData();
-        if (!authData?.nsec) return null;
-        return nsecToPrivateKey(authData.nsec);
-      }
-
-      // Amber users don't have access to private key
-      if (authMethod === 'amber') {
-        console.warn(
-          '⚠️ UnifiedSigningService: Cannot get private key for Amber users'
-        );
-        return null;
-      }
-
-      return null;
-    } catch (error) {
-      console.error(
-        'UnifiedSigningService: Error getting legacy private key:',
-        error
-      );
-      return null;
-    }
+  async getLegacyPrivateKeyHex(): Promise<null> {
+    return null;
   }
 
-  /**
-   * Get debug information for troubleshooting auth issues
-   * Returns all auth state info for display in debug UI
-   */
   async getDebugInfo(): Promise<AuthDebugInfo> {
     try {
-      // Get raw stored values (don't use cached)
       const storedAuthMethod = await AsyncStorage.getItem('@runstr:auth_method');
       const amberPubkey = await AsyncStorage.getItem('@runstr:amber_pubkey');
-      const hasNsec = await SecureNsecStorage.hasNsec();
-
-      // Get current auth method (may trigger auto-upgrade)
+      const hasBunkerSession = await BunkerAuthProvider.hasStoredSession();
       const authMethod = await this.getAuthMethod();
 
       return {
         authMethod: authMethod || 'none',
-        hasNsec,
+        hasNsec: false,
         hasAmberPubkey: !!amberPubkey,
+        hasBunkerSession,
         storedAuthMethod,
         cachedAuthMethod: this.cachedAuthMethod,
         deviceInfo: {
@@ -375,26 +198,25 @@ export class UnifiedSigningService {
           osVersion: Platform.Version?.toString() || 'unknown',
           model: Constants.deviceName || 'unknown',
         },
-        appVersion: Constants.expoConfig?.version || 'unknown',
+        appVersion: Constants.expoConfig?.version || '2.0.0',
       };
-    } catch (error) {
-      console.error('UnifiedSigningService: Error getting debug info:', error);
+    } catch {
       return {
         authMethod: 'none',
         hasNsec: false,
         hasAmberPubkey: false,
+        hasBunkerSession: false,
         storedAuthMethod: null,
         cachedAuthMethod: null,
         deviceInfo: {
           platform: Platform.OS,
-          osVersion: 'error',
-          model: 'error',
+          osVersion: 'unknown',
+          model: 'unknown',
         },
-        appVersion: 'error',
+        appVersion: '2.0.0',
       };
     }
   }
 }
 
-// Export class instead of instance to prevent blocking module initialization
 export default UnifiedSigningService;

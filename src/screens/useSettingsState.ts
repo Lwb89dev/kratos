@@ -23,6 +23,8 @@ import { useUnitPreference } from '../hooks/useUnitPreference';
 import { AutoBackupService } from '../services/backup/AutoBackupService';
 import { BackupService } from '../services/backup/BackupService';
 import { SecureNsecStorage } from '../services/auth/SecureNsecStorage';
+import { UnifiedSigningService, type AuthMethod } from '../services/auth/UnifiedSigningService';
+import { BunkerAuthProvider } from '../services/auth/providers/bunkerAuthProvider';
 import { spellboundNotificationService } from '../services/native/SpellboundNotificationService';
 import { spellboundImportService } from '../services/fitness/SpellboundImportService';
 
@@ -41,7 +43,7 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
   const navigation = useNavigation<any>();
   const { isMetric, setUnitSystem } = useUnitPreference();
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-  const [userNsec, setUserNsec] = useState<string | null>(null);
+  const [signerType, setSignerType] = useState<AuthMethod>(null);
   const [userNpub, setUserNpub] = useState<string | null>(null);
   const [ttsSettings, setTtsSettings] = useState<TTSSettings>({
     enabled: true,
@@ -104,9 +106,9 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
       setTtsSettings(ttsPrefs);
 
       const npub = await AsyncStorage.getItem('@runstr:npub');
-      const nsec = await SecureNsecStorage.getNsec();
+      const authMethod = await UnifiedSigningService.getInstance().getAuthMethod();
 
-      setUserNsec(nsec);
+      setSignerType(authMethod);
       setUserNpub(npub);
 
       const autoBackup = await AutoBackupService.getInstance().isAutoBackupEnabled();
@@ -275,9 +277,9 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
   const handleDeleteAccount = async () => {
     const warningDetails =
       'This action will:\n\n' +
-      '• Permanently remove your nsec from this device\n' +
-      '• Delete your run history from this device\n\n' +
-      'Runs already published to Nostr stay on relays.\n\n' +
+      '• Disconnect your Amber / Bunker signer session\n' +
+      '• Permanently erase your encrypted workout vault from this device\n\n' +
+      'Events already published to Nostr stay on relays.\n\n' +
       'This action CANNOT be undone!';
 
     showAlert('Delete Account', 'Are you sure you want to permanently delete your account?', [
@@ -297,6 +299,7 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
                   hideAlert();
                   try {
                     await SecureNsecStorage.clearNsec();
+                    await BunkerAuthProvider.clearSession();
                     // Wipe this account's encrypted workout vault & checkpoint (other accounts'
                     // stashes stay isolated in their own encrypted vault files).
                     await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY).catch(() => {});
@@ -339,43 +342,6 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     }
   };
 
-  const handleBackupPassword = () => {
-    if (!userNsec) {
-      showAlert('No nsec on this device', 'You signed in with an external signer, so your key is not stored in Kratos.', [{ text: 'OK' }]);
-      return;
-    }
-
-    showAlert('Back Up Your nsec',
-      'Your nsec is the private key to your Nostr account.\n\n' +
-        '• It is only stored on this phone - Kratos keeps no copy\n' +
-        '• If you lose it, you lose access to this account\n' +
-        '• Anyone who has it can post as you - never share it\n\n' +
-        'Copy your nsec now?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Copy nsec',
-          onPress: async () => {
-            try {
-              await Clipboard.setStringAsync(userNsec);
-              hideAlert();
-              setTimeout(() => {
-                showAlert('nsec Copied',
-                  'Paste it into a password manager now, then clear your clipboard.',
-                  [{ text: 'OK', style: 'default' }]);
-              }, 100);
-            } catch (error) {
-              console.error('Failed to copy nsec:', error);
-              hideAlert();
-              setTimeout(() => {
-                showAlert('Error', 'Failed to copy your nsec. Please try again.', [{ text: 'OK' }]);
-              }, 100);
-            }
-          },
-        },
-      ]);
-  };
-
   const handleCopyNpub = async () => {
     if (userNpub) {
       await Clipboard.setStringAsync(userNpub);
@@ -393,7 +359,7 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
   };
 
   return {
-    isMetric, setUnitSystem, isDeletingAccount, userNsec, userNpub,
+    isMetric, setUnitSystem, isDeletingAccount, signerType, userNpub,
     ttsSettings,
     showExportModal, setShowExportModal, showImportModal, setShowImportModal,
     autoBackupEnabled, lastBackupTime, isRefreshing,
@@ -405,6 +371,6 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     handleImportSpellboundFromClipboard,
     handleBack,
     handleSignOut, handleDeleteAccount, handleRefresh,
-    handleBackupPassword, handleCopyNpub, handleCopyAgentPrompt,
+    handleCopyNpub, handleCopyAgentPrompt,
   };
 }

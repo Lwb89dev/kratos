@@ -12,6 +12,7 @@ import { npubToHex } from '../../utils/ndkConversion';
 import { withTimeout, NOSTR_TIMEOUTS } from '../../utils/nostrTimeout';
 import unifiedCache from '../cache/UnifiedNostrCache';
 import { CacheKeys, CacheTTL } from '../../constants/cacheTTL';
+import { isSafeHttpsUrl, sanitizeText, securityRateLimiter } from '../../utils/security';
 
 export interface EditableProfile {
   name?: string; // Display name
@@ -57,6 +58,9 @@ export class NostrProfilePublisher {
     profile: EditableProfile
   ): Promise<ProfilePublishResult> {
     try {
+      if (!securityRateLimiter.allow('profile_publish', 3, 60_000)) {
+        return { success: false, error: 'Please wait a moment before updating your profile again.' };
+      }
       const validation = this.validateProfileData(profile);
       if (!validation.isValid) {
         return { success: false, error: validation.errors.join(', ') };
@@ -74,10 +78,10 @@ export class NostrProfilePublisher {
       event.tags = [];
       event.created_at = Math.floor(Date.now() / 1000);
 
-      const isAmber = (await UnifiedSigningService.getInstance().getAuthMethod()) === 'amber';
+      // Both Amber (NIP-55) and Bunker (NIP-46) are external signers requiring approval window
       await withTimeout(
         event.sign(signer),
-        isAmber ? NOSTR_TIMEOUTS.SIGN_AMBER : NOSTR_TIMEOUTS.SIGN,
+        NOSTR_TIMEOUTS.SIGN_AMBER,
         'Profile signing'
       );
       await GlobalNDKService.waitForMinimumConnection(1, 5000);
@@ -129,25 +133,17 @@ export class NostrProfilePublisher {
       }
     }
 
-    // Validate URLs
-    const urlPattern = /^https?:\/\/.+/i;
-
-    if (profile.picture && !urlPattern.test(profile.picture)) {
-      errors.push(
-        'Profile picture must be a valid URL starting with http:// or https://'
-      );
+    // Validate URLs strictly: HTTPS-only + anti-SSRF private/loopback blocklist
+    if (profile.picture && !isSafeHttpsUrl(profile.picture)) {
+      errors.push('Profile picture must be a valid public https:// URL');
     }
 
-    if (profile.banner && !urlPattern.test(profile.banner)) {
-      errors.push(
-        'Banner must be a valid URL starting with http:// or https://'
-      );
+    if (profile.banner && !isSafeHttpsUrl(profile.banner)) {
+      errors.push('Banner must be a valid public https:// URL');
     }
 
-    if (profile.website && !urlPattern.test(profile.website)) {
-      errors.push(
-        'Website must be a valid URL starting with http:// or https://'
-      );
+    if (profile.website && !isSafeHttpsUrl(profile.website)) {
+      errors.push('Website must be a valid public https:// URL');
     }
 
     // Validate NIP-05 format if provided
@@ -164,20 +160,20 @@ export class NostrProfilePublisher {
     };
   }
 
-  /** kind 0 content: name falls back to display_name */
+  /** kind 0 content: sanitized name falls back to display_name */
   private buildMetadata(profile: EditableProfile): Record<string, string> {
     const metadata: Record<string, string> = {};
-    const name = profile.display_name || profile.name;
+    const name = sanitizeText(profile.display_name || profile.name, 50);
     if (name) metadata.name = name;
     if (profile.display_name && profile.name && profile.display_name !== profile.name) {
-      metadata.display_name = profile.display_name;
+      metadata.display_name = sanitizeText(profile.display_name, 50);
     }
-    if (profile.about) metadata.about = profile.about;
-    if (profile.picture) metadata.picture = profile.picture;
-    if (profile.banner) metadata.banner = profile.banner;
-    if (profile.lud16) metadata.lud16 = profile.lud16;
-    if (profile.website) metadata.website = profile.website;
-    if (profile.nip05) metadata.nip05 = profile.nip05;
+    if (profile.about) metadata.about = sanitizeText(profile.about, 500);
+    if (profile.picture && isSafeHttpsUrl(profile.picture)) metadata.picture = profile.picture.trim();
+    if (profile.banner && isSafeHttpsUrl(profile.banner)) metadata.banner = profile.banner.trim();
+    if (profile.lud16) metadata.lud16 = sanitizeText(profile.lud16, 128);
+    if (profile.website && isSafeHttpsUrl(profile.website)) metadata.website = profile.website.trim();
+    if (profile.nip05) metadata.nip05 = sanitizeText(profile.nip05, 128);
     return metadata;
   }
 

@@ -37,6 +37,7 @@ import { PostingErrorBoundary } from '../ui/PostingErrorBoundary';
 import { ThemedSwitch } from '../ui/ThemedSwitch';
 import { Kratos2DMap } from '../map/Kratos2DMap';
 import { ElevationProfileChart } from '../map/ElevationProfileChart';
+import { NostrPublishPreviewModal } from './NostrPublishPreviewModal';
 import { useUnitPreference } from '../../hooks/useUnitPreference';
 import {
   formatSpeedValue,
@@ -90,7 +91,9 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
 }) => {
   const { isMetric, paceLabel, speedLabel } = useUnitPreference();
   const hasRoute = (workout.routePoints?.length ?? 0) >= 2;
-  const [includeRouteMap, setIncludeRouteMap] = useState<boolean>(hasRoute);
+  // Privacy-by-Default: GPS route map sharing starts OFF so a rushed tap never doxxes location
+  const [includeRouteMap, setIncludeRouteMap] = useState<boolean>(false);
+  const [showPublishPreview, setShowPublishPreview] = useState<boolean>(false);
   const [terrain, setTerrain] = useState<TerrainType>(
     workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
   );
@@ -99,7 +102,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const publishingRef = useRef(false);
 
   useEffect(() => {
-    setIncludeRouteMap((workout.routePoints?.length ?? 0) >= 2);
+    setIncludeRouteMap(false);
+    setShowPublishPreview(false);
     setTerrain(
       workout.terrain ?? inferTerrain(workout.type, workout.distance, workout.elevation || 0)
     );
@@ -178,11 +182,14 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     if (result.status === 'published') {
       setPublishedWithMap(shareMap);
       setPublishState('published');
+      setShowPublishPreview(false);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } else if (result.status === 'noSigner') {
       setPublishState('local');
+      setShowPublishPreview(false);
     } else {
       setPublishState('failed');
+      setShowPublishPreview(false);
     }
     publishingRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -216,7 +223,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     if (!visible) return;
     return spellboundNotificationService.subscribeWatchActions((ev) => {
       if (ev.action === 'publish_nostr') {
-        publish();
+        // Open visual post/map preview instead of silently broadcasting location
+        setShowPublishPreview(true);
       } else if (ev.action === 'keep_local') {
         onClose();
       }
@@ -424,7 +432,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 </View>
               ) : (
                 <TouchableOpacity
-                  onPress={publish}
+                  onPress={() => setShowPublishPreview(true)}
                   disabled={publishState === 'publishing' || publishState === 'unsaved'}
                   activeOpacity={0.85}
                   style={styles.publishBtnWrap}
@@ -442,11 +450,11 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                       </>
                     ) : (
                       <>
-                        <Ionicons name="paper-plane" size={18} color="#FFFFFF" />
+                        <Ionicons name="eye-outline" size={18} color="#FFFFFF" />
                         <Text style={styles.publishBtnText}>
                           {includeRouteMap && hasRoute
-                            ? 'Publish Workout + Map to Nostr'
-                            : 'Publish Distance & Stats Only'}
+                            ? 'Preview Post + Map before Publishing'
+                            : 'Preview Post (Stats Only)'}
                         </Text>
                       </>
                     )}
@@ -473,6 +481,26 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             </ScrollView>
           </View>
         </View>
+
+        <NostrPublishPreviewModal
+          visible={showPublishPreview}
+          data={{
+            activityType: workout.type,
+            distanceMeters: workout.distance,
+            durationSeconds: workout.duration,
+            calories: workout.calories,
+            elevationGain: workout.elevation,
+            elevationLoss: workout.elevationLoss,
+            terrain,
+            routePoints: workout.routePoints,
+            isMetric,
+          }}
+          includeRouteMap={includeRouteMap}
+          onToggleRouteMap={setIncludeRouteMap}
+          isPublishing={publishState === 'publishing'}
+          onCancel={() => setShowPublishPreview(false)}
+          onConfirmPublish={publish}
+        />
       </PostingErrorBoundary>
     </Modal>
   );

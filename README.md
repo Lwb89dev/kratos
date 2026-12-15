@@ -83,12 +83,16 @@ Kratos is engineered to interoperate natively and offline-first with **Spellboun
 
 ---
 
-## Nostr Sovereignty
+## Security Hardening & Nostr Sovereignty
 
-- **Instant Local Identity** or **NIP-55 External Signer ([Amber](https://github.com/greenart7c3/Amber))** or encrypted on-device `nsec` import (Android Keystore).
-- **NIP-101e (`kind: 1301`) Workout Notes** with `client: Kratos`, `elevation_gain`, `elevation_loss`, `altitude_min`, `altitude_max`, `terrain`, `avg_speed`, `max_speed`, and `calories`.
-- **Opt-In Route Map Publishing (`kind: 33301`)**: Toggle **"Include Route Map on Nostr"** in the post-workout summary. When **ON**, Kratos attaches an RDP-simplified encoded `polyline` + `g` geohash to `kind: 1301` and publishes an addressable `kind: 33301` GeoJSON `Feature(LineString)` route map event. When **OFF**, all GPS coordinates and map tags are stripped completely and only distance & workout stats are published.
-- **Weekly Nostr Arena Leaderboard** aggregated directly from public relays.
+- **External Signers Only (Zero `nsec`)**: Direct `nsec` paste, local key generation, and private key clipboard export are removed by design. Authenticate exclusively with **Amber (NIP-55, package-pinned to `com.greenart7c3.nostrsigner`)** or a **Remote Bunker (NIP-46 `bunker://` over validated public `wss://` relays)**. Legacy `nsec` material from older installs is automatically purged on startup while preserving encrypted local workouts.
+- **100% Encrypted On-Device Storage (`KratosCryptoModule` + `EncryptedAsyncStorageBridge`)**: Every local workout, GPS route, crash-recovery checkpoint, sign-out stash, NIP-46 pairing payload, preference, and cache entry is encrypted at rest using **AndroidKeyStore AES-256-GCM** (random 12-byte IV, 128-bit auth tag, key-bound AAD, strict `0600`/`0700` owner-only permissions). Android cloud backup & Android 12+ device-to-device data extraction are explicitly blocked (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`), and `FLAG_SECURE` prevents task-switcher thumbnails and screen capture of private routes.
+- **Anti-Doxxing Pre-Publish Preview (`NostrPublishPreviewModal`)**: Route map sharing defaults to **OFF**. Every Nostr publish opens a mandatory preview displaying the exact public `kind: 1301` post — and when GPS route sharing (`kind: 33301` GeoJSON `Feature(LineString)`) is enabled, renders a live **2D map preview with an explicit location/doxxing warning** and inline one-tap strip toggle before signing.
+- **Defense Against Relay Floods, SSRF, DoS & Forgery**:
+  - `usesCleartextTraffic="false"` + `network_security_config.xml` (HTTPS/WSS only, system CAs only).
+  - Strict anti-SSRF URL validation rejecting `http://`, `ws://`, loopback, RFC 1918, link-local (`169.254.x.x`), IPv6-mapped, and `.local`/`.internal` destinations.
+  - Cryptographic Schnorr signature verification (`verifySignature`), hard event/tag/split bounds (`O(1)` split indexing), prototype-pollution-safe bounded JSON parsing (`safeJsonParse`), Trojan-Source bidi sanitization, sliding-window rate limiters, and production log scrubbing.
+- **Weekly Nostr Arena Leaderboard** aggregated directly from verified public relay events.
 
 ---
 

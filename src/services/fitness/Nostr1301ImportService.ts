@@ -11,6 +11,7 @@ import { GlobalNDKService } from '../nostr/GlobalNDKService';
 import LocalWorkoutStorageService from './LocalWorkoutStorageService';
 import type { WorkoutType } from '../../types/workout';
 import type { NostrWorkout } from '../../types/nostrWorkout';
+import { isValidHex64, securityRateLimiter } from '../../utils/security';
 
 export interface ImportResult {
   success: boolean;
@@ -44,6 +45,13 @@ export class Nostr1301ImportService {
    * backfill, without the throttle.
    */
   async importUserHistory(pubkey: string): Promise<ImportResult> {
+    if (!securityRateLimiter.allow('nostr_1301_import', 3, 60_000)) {
+      return {
+        success: false,
+        totalImported: 0,
+        error: 'Please wait a moment before importing again.',
+      };
+    }
     try {
       const nostrWorkouts = await this.fetchUserWorkouts(pubkey);
       const totalImported = await this.mergeIntoLocal(nostrWorkouts);
@@ -66,11 +74,15 @@ export class Nostr1301ImportService {
   private async fetchUserWorkouts(pubkey: string): Promise<NostrWorkout[]> {
     if (!pubkey) return [];
     try {
-      const hexPubkey = pubkey.startsWith('npub1')
-        ? (nip19.decode(pubkey).data as string)
-        : pubkey;
+      const hexPubkey = (
+        pubkey.startsWith('npub1')
+          ? (nip19.decode(pubkey).data as string)
+          : pubkey
+      ).toLowerCase();
+      if (!isValidHex64(hexPubkey)) return [];
       const ndk = await GlobalNDKService.getInstance();
       const events: NDKEvent[] = [];
+      const seenIds = new Set<string>();
       const subscription = ndk.subscribe(
         { kinds: [1301 as NDKKind], authors: [hexPubkey], limit: 500 },
         { cacheUsage: NDKSubscriptionCacheUsage.ONLY_RELAY }
@@ -87,7 +99,20 @@ export class Nostr1301ImportService {
           resolve();
         };
         subscription.on('event', (event: NDKEvent) => {
+          if (done || events.length >= 500) {
+            finish();
+            return;
+          }
           if (event.kind !== 1301) return;
+          if (!isValidHex64(event.id) || seenIds.has(event.id)) return;
+          if (event.pubkey?.toLowerCase() !== hexPubkey) return;
+          if (Array.isArray(event.tags) && event.tags.length > 256) return;
+          try {
+            if (event.verifySignature(false) !== true) return;
+          } catch {
+            return;
+          }
+          seenIds.add(event.id);
           events.push(event);
           if (events.length >= 500) finish();
         });
