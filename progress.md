@@ -1,9 +1,9 @@
 # Kratos — De-Googled AOSP Multi-Sport Fitness Tracker (Fork di RUNSTR)
 
-**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v2.0.0)  
+**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.1.0)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
 **Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
-**Ultimo aggiornamento:** 2026-12-15
+**Ultimo aggiornamento:** 2026-12-17
 
 ---
 

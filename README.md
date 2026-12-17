@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-0.1.0-8B5CF6.svg" alt="Version 0.1.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8B5CF6.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Android-100%25%20AOSP-22C55E.svg" alt="100% AOSP" />
   <img src="https://img.shields.io/badge/Google%20Play%20Services-ZERO-EF4444.svg" alt="Zero GMS" />
@@ -39,7 +40,8 @@
 - **0 Firebase / FCM (`com.google.firebase`)** — all workout and social alerts use pure Android `NotificationCompat` channels.
 - **0 Health Connect & 0 MediaPipe** — removed completely along with all iOS / Apple HealthKit code.
 - **100% AOSP Hardware GNSS (`KratosLocationForegroundService` + [Roadstr](https://github.com/roadstrapp/roadstr-app) Cold-Start Engine)** — directly consumes `android.location.LocationManager` (`GPS_PROVIDER`) with non-blocking PSDS/XTRA + NTP time injection priming, API 31+ zero-batching `QUALITY_HIGH_ACCURACY` requests, parallel `getCurrentLocation` initial probes, multi-provider cached seeding, live `GnssStatus` satellite telemetry, and pre-workout GNSS warm-up with a 5-second stop grace window.
-- **Lightweight Pure-2D Map & Route Recorder (Zero MapLibre)** — slippy-tile dark raster 2D map with automatic OpenStreetMap fallback and offline topographic grid backdrop, WGS-84 Vincenty distance, [Roadstr](https://github.com/roadstrapp/roadstr-app)-derived directional arrow cursor, live violet route polyline, post-workout elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+- **Lightweight Pure-2D Map & Route Recorder (Zero MapLibre)** — standard OpenStreetMap slippy tiles recolored dark on-device via `ColorMatrix` (no CARTO or proprietary map SDKs) with an offline topographic grid backdrop, interactive swipe-pan + one-tap recenter, WGS-84 Vincenty distance, [Roadstr](https://github.com/roadstrapp/roadstr-app)-derived directional arrow cursor, always-rendered vivid local route trail on workout completion, post-workout elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+- **Focused Active Recording UX** — obsidian-violet interface with copyright-safe Corinthian helm branding and night-mode splashscreen, compact Hold-to-Start trigger, safe `END & SAVE` control, and pinned `TrackerControls` that automatically hide the `TRAIN` / `ARENA` bottom navigation bar while a session is active.
 - **Hardware-Backed Encrypted On-Device Vault (`KratosCryptoModule`)** — every workout, crash-recovery checkpoint, per-account sign-out stash, and full GPS route track is stored locally encrypted at rest using **AndroidKeyStore AES-256-GCM** with random 12-byte nonces and key-bound AAD (adapted from Roadstr's encrypted storage architecture).
 
 ---
@@ -103,6 +105,22 @@ Kratos is engineered to interoperate natively and offline-first with **Spellboun
 - OpenJDK 21
 - Android SDK (API 35, Build-Tools 35.0.0, NDK `26.1.10909125`)
 
+### Release Signing Configuration
+
+Release builds enforce a dedicated signing keystore (never falling back to `debug.keystore` and failing fast if credentials are missing). Gradle resolves signing configuration in the following order:
+
+1. Gradle properties or environment variables: `KRATOS_UPLOAD_STORE_FILE`, `KRATOS_UPLOAD_STORE_PASSWORD`, `KRATOS_UPLOAD_KEY_ALIAS`, `KRATOS_UPLOAD_KEY_PASSWORD`
+2. `android/keystore.properties` (gitignored)
+3. `~/Documents/vscode/keystores/kratos/keystore.properties` (local default outside the repository)
+
+Example `keystore.properties`:
+```properties
+storeFile=kratos-release.jks
+storePassword=YOUR_STRONG_PASSWORD
+keyAlias=kratos-release
+keyPassword=YOUR_STRONG_PASSWORD
+```
+
 ### Steps
 ```bash
 npm install
@@ -113,11 +131,17 @@ npm test
 cd android
 ./gradlew app:dependencies --configuration releaseRuntimeClasspath | grep -Ei "gms|firebase" || echo "ZERO GMS/FIREBASE"
 
-# Build standalone release APK (arm64-v8a)
+# Build signed standalone release APK (arm64-v8a)
 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-The built APK is output to `android/app/build/outputs/apk/release/app-release.apk`.
+The signed APK is output to `android/app/build/outputs/apk/release/app-release.apk`.
+
+---
+
+## Support Kratos
+
+Kratos is free, open-source, and has zero ads, tracking, or telemetry. If you enjoy using it, you can zap or donate via Lightning directly from **Settings → Donate via Lightning** (`lwb89@blink.sv`).
 
 ---
 

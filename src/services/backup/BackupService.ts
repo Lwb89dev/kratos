@@ -294,7 +294,7 @@ export class BackupService {
     return {
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
-      appVersion: Constants.expoConfig?.version || '2.0.0',
+      appVersion: Constants.expoConfig?.version || '0.1.0',
       workouts: compactWorkouts,
       habits: habits.length > 0 ? habits : undefined,
       journal: journalEntries.length > 0 ? journalEntries : undefined,

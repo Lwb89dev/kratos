@@ -1,6 +1,37 @@
 # Changelog
 
-All notable changes to RUNSTR will be documented in this file.
+All notable changes to **Kratos** (`dev.spellboundfit.kratos`) are documented in this file.
+Historical entries prior to `0.1.0` preserve upstream [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) provenance.
+
+## [0.1.0] - 2026-12-17 - Initial Kratos Release
+
+First signed standalone release of **Kratos**, a 100% de-Googled AOSP multi-sport fitness tracker on Nostr with two-way SpellboundOS watch integration, pure-2D mapping, and hardware-backed encrypted local storage.
+
+### Core & De-Googling
+- **100% De-Googled AOSP Architecture (`dev.spellboundfit.kratos`)**: Dropped iOS, Google Play Services (`com.google.android.gms`), Firebase/FCM (`com.google.firebase`), Health Connect, and MediaPipe, enforced with hard Gradle exclusions and verified zero GMS/Firebase in `releaseRuntimeClasspath`.
+- **10 Outdoor Movement Sports**: Running, Fondo/Marathon, Trail Running, Road Cycling, Gravel, MTB, Hiking/Trekking, Walking, Nordic Skiing, and Ski Touring — each with dedicated GPS filter thresholds, pace/speed metrics, elevation smoothing (5-sample moving average + 3 m hysteresis for D+/D-), configurable splits, MET calorie estimation, and generalized NIP-101e (`kind: 1301`) tags.
+- **Cold-Start AOSP GNSS Engine** (adapted from [Roadstr](https://github.com/roadstrapp/roadstr-app)): Native `LocationManager` (`GPS_PROVIDER`) foreground service with daemon-thread PSDS/XTRA + NTP time injection, API 31+ zero-batching `QUALITY_HIGH_ACCURACY`, parallel `getCurrentLocation` initial probe, multi-provider cached fix seeding, live `GnssStatus` satellite telemetry, and a 5-second GNSS warm-up grace window.
+
+### Pure-2D Map & Route Recording
+- **On-Device Dark OpenStreetMap Pure-2D Map (`Kratos2DMap`, zero MapLibre)**: Replaced CARTO dark tiles with standard OpenStreetMap tiles recolored on-device via `ColorMatrix`, with an automatic offline topographic grid fallback.
+- **Interactive Navigation & Always-On Local Route Summary**: Added 2D swipe-panning + one-tap recenter button, WGS-84 Vincenty geodesic distance, Roadstr directional arrow cursor, vivid colored route trail always rendered locally on workout completion, elevation profile chart, and automatic terrain classification (`flat`, `rolling`, `hilly`, `mountain`, `trail`, `paved`).
+
+### Two-Way SpellboundOS / SpellboundFit Watch Integration
+- **Live Watch Workout Control Card (`kratos_workout_watch_control`)**: Non-ongoing stable notification mirrored by SpellboundFit to SpellboundOS with native `Pause/Resume`, `Lap`, `Stop`, and `Note` (`RemoteInput`) wrist actions.
+- **Interactive Summary, Ping Watch & Local-First Import**: Interactive post-workout summary card (`Publish Nostr` / `Keep Local` / `Add Note`), round-trip `Ping Watch` diagnostic, and offline `spellbound.runstr.workout.v1` import bridge with RFC 4122 UUIDv4 validation, canonical SHA-256 checksums, and anti-duplicate ledger.
+
+### Security & Privacy Hardening
+- **External Signers Only (Zero `nsec`)**: Removed local `nsec` entry/generation/export; authentication is exclusively via **Amber (NIP-55, package-pinned)** or **Remote Bunker (NIP-46 `bunker://`)**, with automatic startup purge of legacy `nsec` material.
+- **Hardware-Backed Encrypted Vault (`KratosCryptoModule`)**: Full AndroidKeyStore **AES-256-GCM** encryption at rest (random 12-byte IV, 128-bit auth tag, key-bound AAD, `0600`/`0700` permissions) for workouts, GPS tracks, crash recovery checkpoints, sign-out stashes, and preferences; `FLAG_SECURE` enabled and Android cloud backup / D2D extraction disabled.
+- **Anti-Doxxing Pre-Publish Preview (`NostrPublishPreviewModal`)**: Route map sharing (`kind: 33301` GeoJSON `Feature(LineString)`) defaults to **OFF**; every Nostr publish shows the exact public payload and a live 2D map preview with an explicit location warning and one-tap route strip toggle.
+- **Network & Protocol Defenses**: HTTPS/WSS-only network security config, strict anti-SSRF relay/URL validation, Schnorr signature verification, bounded JSON parsing, Trojan-Source bidi sanitization, sliding-window rate limits, and production log scrubbing.
+
+### UI, Branding & Release Infrastructure
+- **Obsidian-Violet UI & Focused Recording UX**: Copyright-safe Corinthian helm launcher/notification/night-mode splashscreen icons, compact Hold-to-Start button, safe `END & SAVE` control, and pinned `TrackerControls` that hide the `TRAIN`/`ARENA` bottom tab bar while a workout is actively recording.
+- **Lightning Network Donations**: Added `Donate via Lightning` (`lwb89@blink.sv`) card in Settings with direct `lightning:` URI launch and clipboard fallback.
+- **Dedicated Release Signing**: Wired `signingConfigs.release` in Gradle to the external PKCS12 release keystore with a fail-fast guard preventing accidental unsigned or debug-signed release APKs.
+
+---
 
 ## [1.9.9] - 2026-06-27 - Reliability & Feed Polish
 

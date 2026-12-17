@@ -68,7 +68,7 @@ export class WorkoutPublishingService {
   ): Promise<string | null> {
     try {
       const ndk = await GlobalNDKService.getInstance();
-      const version = Constants.expoConfig?.version || '2.0.0';
+      const version = Constants.expoConfig?.version || '0.1.0';
       const { tags, content, createdAt } = buildRun1301(workout, version);
 
       const ndkEvent = new NDKEvent(ndk);
@@ -116,7 +116,7 @@ export class WorkoutPublishingService {
     signer: NDKSigner
   ): Promise<string | null> {
     try {
-      const version = Constants.expoConfig?.version || '2.0.0';
+      const version = Constants.expoConfig?.version || '0.1.0';
       const built = buildRouteMapEvent33301(workout, kind1301EventId, version);
       if (!built) return null;
 
