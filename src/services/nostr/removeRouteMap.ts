@@ -1,0 +1,101 @@
+/**
+ * removeRouteMapFromNostr - take a run's published route map back off Nostr.
+ * See routeMapRemoval.ts for the three events this sends and why.
+ *
+ * Deletion on Nostr is a request: relays that follow NIP-09 drop the events,
+ * but a relay that ignores it, or anyone who already copied the map, keeps it.
+ */
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NDKEvent } from '@nostr-dev-kit/ndk';
+import type { NDKSigner } from '@nostr-dev-kit/ndk';
+import { GlobalNDKService } from './GlobalNDKService';
+import { withTimeout, NOSTR_TIMEOUTS } from '../../utils/nostrTimeout';
+import { UnifiedSigningService } from '../auth/UnifiedSigningService';
+import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
+import WorkoutStatusTracker from '../fitness/WorkoutStatusTracker';
+import workoutPublishingService from './workoutPublishingService';
+import { AutoBackupService } from '../backup/AutoBackupService';
+import {
+  buildRouteMapDeletion,
+  buildRouteMapTombstone,
+  toMapFreePublishable,
+  type UnsignedEventDraft,
+} from './routeMapRemoval';
+
+export type RemoveRouteMapResult =
+  /** Deletion sent and the run reposted without its map. */
+  | { status: 'removed'; eventId: string }
+  /** Deletion sent, but the map-free repost failed: the run is no longer on Nostr. */
+  | { status: 'removedNotReposted' }
+  | { status: 'failed' }
+  | { status: 'noSigner' }
+  | { status: 'notFound' };
+
+async function signAndPublish(draft: UnsignedEventDraft, signer: NDKSigner, label: string): Promise<number> {
+  const ndk = await GlobalNDKService.getInstance();
+  const event = new NDKEvent(ndk);
+  event.kind = draft.kind;
+  event.tags = draft.tags;
+  event.content = draft.content;
+  event.created_at = draft.createdAt;
+  await withTimeout(event.sign(signer), NOSTR_TIMEOUTS.SIGN_AMBER, `${label} signing`);
+  const relays = await withTimeout(event.publish(), NOSTR_TIMEOUTS.PUBLISH, `${label} publishing`);
+  return relays?.size ?? 0;
+}
+
+/** Never throws. */
+export async function removeRouteMapFromNostr(workoutId: string): Promise<RemoveRouteMapResult> {
+  try {
+    const local = await LocalWorkoutStorageService.getWorkoutById(workoutId);
+    if (!local) return { status: 'notFound' };
+    const signer = await UnifiedSigningService.getInstance().getSigner();
+    if (!signer) return { status: 'noSigner' };
+    const pubkey = (await signer.user()).pubkey;
+    const now = Math.floor(Date.now() / 1000);
+
+    // 1. Overwrite the addressable map (best effort: the deletion below is the authoritative step)
+    await signAndPublish(buildRouteMapTombstone(workoutId, now), signer, 'Route map tombstone').catch(
+      (error) => console.warn('[removeRouteMap] Tombstone failed:', error)
+    );
+
+    // 2. NIP-09 deletion of the map and of the 1301 note that carried its location tags
+    const deletion = buildRouteMapDeletion(
+      pubkey,
+      workoutId,
+      { kind1301EventId: local.nostrEventId, routeEventId: local.routeNostrEventId },
+      now
+    );
+    if ((await signAndPublish(deletion, signer, 'Route map deletion')) === 0) {
+      return { status: 'failed' };
+    }
+    await LocalWorkoutStorageService.updateWorkoutFields(workoutId, {
+      routeNostrEventId: undefined,
+      routeMapShared: false,
+    });
+    // Next backup drops this run's coordinates (they are no longer public)
+    AutoBackupService.getInstance().scheduleBackup();
+
+    // 3. Repost the run without any location data
+    const npub = (await AsyncStorage.getItem('@runstr:npub')) || 'unknown';
+    const unit = (await AsyncStorage.getItem('@runstr:unit_system')) === 'imperial' ? 'imperial' : 'metric';
+    const eventId = await workoutPublishingService.publishWorkout1301(
+      toMapFreePublishable(local, npub, unit),
+      signer
+    );
+    if (!eventId) {
+      await LocalWorkoutStorageService.updateWorkoutFields(workoutId, {
+        syncedToNostr: false,
+        nostrEventId: undefined,
+      });
+      await WorkoutStatusTracker.unmarkPosted(workoutId);
+      return { status: 'removedNotReposted' };
+    }
+    await LocalWorkoutStorageService.markAsSynced(workoutId, eventId, undefined, false);
+    await WorkoutStatusTracker.markAsPosted(workoutId, eventId);
+    return { status: 'removed', eventId };
+  } catch (error) {
+    console.warn('[removeRouteMap] Failed:', error);
+    return { status: 'failed' };
+  }
+}

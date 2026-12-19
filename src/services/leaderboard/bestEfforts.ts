@@ -47,7 +47,10 @@ const MILE = 1609.344;
  */
 export function splitLengthMeters(distanceMeters: number, lastSplitNumber: number): number {
   if (lastSplitNumber <= 0) return 1000;
-  return distanceMeters / lastSplitNumber >= 1500 ? MILE : 1000;
+  const ratio = distanceMeters / lastSplitNumber;
+  // ~1609m for mile splits (allow up to ~2200m for partial final mile);
+  // abnormally high ratios indicate truncated/corrupted splits, not mile splits.
+  return ratio >= 1500 && ratio <= 2200 ? MILE : 1000;
 }
 
 /** Seconds to cover `targetMeters` within this run, or null if it didn't. */
@@ -55,23 +58,28 @@ export function bestEffortSeconds(run: RunForRanking, targetMeters: number): num
   const { distanceMeters, durationSeconds } = run;
   if (!(distanceMeters >= targetMeters) || !(durationSeconds > 0)) return null;
 
-  const splits = (run.splits ?? []).filter((s) => s.number > 0 && s.elapsedTime > 0);
+  const splits = (run.splits ?? []).filter(
+    (s) => s.number > 0 && s.elapsedTime > 0 && s.elapsedTime <= durationSeconds + 5
+  );
   if (splits.length > 0) {
     const last = Math.max(...splits.map((s) => s.number));
     const unit = splitLengthMeters(distanceMeters, last);
-    // Latest split at or before the target
-    let closest: { meters: number; time: number } | null = null;
-    for (const s of splits) {
-      const meters = s.number * unit;
-      if (meters <= targetMeters + 1 && (!closest || meters > closest.meters)) {
-        closest = { meters, time: s.elapsedTime };
+    // Guard against corrupted split numbering exceeding actual run distance
+    if (last * unit <= distanceMeters * 1.15) {
+      // Latest split at or before the target
+      let closest: { meters: number; time: number } | null = null;
+      for (const s of splits) {
+        const meters = s.number * unit;
+        if (meters <= targetMeters + 1 && (!closest || meters > closest.meters)) {
+          closest = { meters, time: s.elapsedTime };
+        }
       }
-    }
-    if (closest) {
-      if (Math.abs(closest.meters - targetMeters) <= 1) return Math.round(closest.time);
-      // Finish the remaining distance at the pace held so far
-      const estimate = closest.time + (targetMeters - closest.meters) * (closest.time / closest.meters);
-      return Math.round(Math.min(estimate, durationSeconds));
+      if (closest) {
+        if (Math.abs(closest.meters - targetMeters) <= 1) return Math.round(closest.time);
+        // Finish the remaining distance at the pace held so far
+        const estimate = closest.time + (targetMeters - closest.meters) * (closest.time / closest.meters);
+        return Math.round(Math.min(estimate, durationSeconds));
+      }
     }
   }
 

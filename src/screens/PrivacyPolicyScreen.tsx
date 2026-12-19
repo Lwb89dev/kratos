@@ -45,11 +45,13 @@ export const PrivacyPolicyScreen: React.FC<{ navigation: any }> = ({
       title: '2. Pre-publish preview & anti-doxxing',
       content: `• Nothing is ever published automatically. Before every Nostr publish, Kratos shows a full public post preview.
 
-• Route Map sharing (kind 33301) is OFF by default. If you toggle it ON, the preview renders your exact 2D map with an explicit location/doxxing warning before signing so you never accidentally reveal your home or workplace.`,
+• Route Map sharing (kind 33301) is OFF by default. If you toggle it ON, the preview renders your exact 2D map with an explicit location/doxxing warning before signing so you never accidentally reveal your home or workplace.
+
+• Shared a map by mistake? "Remove route map from Nostr" (post-run summary or long-press in History) sends a NIP-09 deletion request for the map and reposts the run without location. Most relays honor it, but a relay that ignores deletions, or anyone who already saved the map, may keep a copy.`,
     },
     {
       title: '3. Encrypted Nostr backup',
-      content: `Optional backup encrypts your workout history to your own Nostr key (NIP-44) so only your key can decrypt and restore it on a new phone.`,
+      content: `Optional backup encrypts your workout history to your own Nostr key (NIP-44) so only your key can decrypt and restore it on a new phone. GPS routes are left out of the backup unless you published that run's map; those routes stay only on this phone.`,
     },
     {
       title: '4. Zero Google & zero central servers',

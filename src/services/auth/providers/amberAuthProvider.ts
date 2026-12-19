@@ -9,6 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AuthResult, User } from '../../../types';
 import { AmberNDKSigner } from '../amber/AmberNDKSigner';
 import { DirectNostrProfileService } from '../../user/directNostrProfileService';
+import { AMBER_FALLBACK_NAME } from '../profileRetry';
 import * as Linking from 'expo-linking';
 
 export class AmberAuthProvider {
@@ -101,7 +102,7 @@ export class AmberAuthProvider {
         // Create a basic user if no profile exists
         const user: User = {
           id: npub,
-          name: 'Amber User',
+          name: AMBER_FALLBACK_NAME,
           email: '',
           npub: npub,
           role: 'member',

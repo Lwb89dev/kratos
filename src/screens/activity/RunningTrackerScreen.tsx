@@ -491,7 +491,9 @@ export const RunningTrackerScreen: React.FC<RunningTrackerScreenProps> = ({
     const calories = activityMetricsService.estimateCalories(
       activityType,
       session.distance,
-      session.duration
+      session.duration,
+      undefined,
+      session.elevationGain || 0
     );
     // Canonical stored pace is always seconds per km (unit-independent)
     const pace =

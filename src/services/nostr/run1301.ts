@@ -69,6 +69,14 @@ const PUBLIC_TAGS = new Set([
   'polyline', 'g', 'bounds',
 ]);
 
+/**
+ * Tags that reveal location. Final filter drops them unless `includeRouteMap === true`,
+ * independently of the branches above (defense in depth).
+ */
+const LOCATION_TAGS = new Set([
+  'polyline', 'g', 'bounds', 'altitude_min', 'altitude_max', 'data_points',
+]);
+
 const pad = (n: number) => n.toString().padStart(2, '0');
 
 /** HH:MM:SS */
@@ -108,6 +116,21 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
     ['client', 'Kratos', clientVersion],
     ['t', activity.kind1301Hashtag],
   ];
+
+  // RUNSTR interoperability: also emit parent discipline hashtag so RUNSTR's
+  // `#t: ['Running']` / `#t: ['Cycling']` feeds & weekly leaderboards index
+  // Kratos marathon/trail runs and gravel/MTB rides seamlessly.
+  if (
+    (activity.id === 'marathon' || activity.id === 'trail_running') &&
+    activity.kind1301Hashtag !== 'Running'
+  ) {
+    tags.push(['t', 'Running']);
+  } else if (
+    (activity.id === 'gravel' || activity.id === 'mtb') &&
+    activity.kind1301Hashtag !== 'Cycling'
+  ) {
+    tags.push(['t', 'Cycling']);
+  }
 
   if (workout.distance && workout.distance > 0) {
     const km = (workout.distance / 1000).toFixed(2);
@@ -208,7 +231,10 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
     tags.push(['workout_start_time', toUnixSeconds(workout.startTime)]);
   }
 
-  return tags.filter((t) => PUBLIC_TAGS.has(t[0]));
+  const shareMap = workout.includeRouteMap === true;
+  return tags.filter(
+    (t) => PUBLIC_TAGS.has(t[0]) && (shareMap || !LOCATION_TAGS.has(t[0]))
+  );
 }
 
 function buildContent(workout: PublishableWorkout): string {

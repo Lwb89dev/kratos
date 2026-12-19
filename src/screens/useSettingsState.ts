@@ -26,6 +26,14 @@ import { SecureNsecStorage } from '../services/auth/SecureNsecStorage';
 import { UnifiedSigningService, type AuthMethod } from '../services/auth/UnifiedSigningService';
 import { BunkerAuthProvider } from '../services/auth/providers/bunkerAuthProvider';
 import { spellboundNotificationService } from '../services/native/SpellboundNotificationService';
+import {
+  spellboundWatchLinkService,
+  type CompanionWatchStatus,
+} from '../services/native/SpellboundWatchLinkService';
+import {
+  LOCAL_BODY_PROFILE_VAULT_KEY,
+  localBodyProfileService,
+} from '../services/profile/LocalBodyProfileService';
 import { spellboundImportService } from '../services/fitness/SpellboundImportService';
 import { aospLocationService } from '../services/native/AospLocationService';
 
@@ -60,6 +68,18 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [spellboundFitInstalled, setSpellboundFitInstalled] = useState(false);
   const [spellboundWatchAlertsEnabled, setSpellboundWatchAlertsEnabled] = useState(true);
+  const [spellboundWatchStreamEnabled, setSpellboundWatchStreamEnabled] = useState(true);
+  const [watchLinkStatus, setWatchLinkStatus] = useState<CompanionWatchStatus>({
+    installed: false,
+    bridgeAvailable: false,
+    paired: false,
+    connected: false,
+    state: 'not_installed',
+    protocolVersion: 0,
+    watchBattery: -1,
+    watchHeartRate: -1,
+    watchAppActive: false,
+  });
   const [spellboundImportedCount, setSpellboundImportedCount] = useState(0);
 
   const [alert, setAlert] = useState<AlertState>({
@@ -117,13 +137,17 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
       const backupTime = await BackupService.getInstance().getLastBackupTime();
       setLastBackupTime(backupTime);
 
-      const [sbInstalled, sbAlerts, sbCount] = await Promise.all([
+      const [sbInstalled, sbAlerts, sbStream, sbWatchStatus, sbCount] = await Promise.all([
         spellboundNotificationService.isSpellboundFitInstalled(),
         spellboundNotificationService.isWatchAlertsEnabled(),
+        spellboundWatchLinkService.isWatchStreamEnabled(),
+        spellboundWatchLinkService.getStatus(),
         spellboundImportService.getImportedCount(),
       ]);
-      setSpellboundFitInstalled(sbInstalled);
+      setSpellboundFitInstalled(sbInstalled || sbWatchStatus.installed);
       setSpellboundWatchAlertsEnabled(sbAlerts);
+      setSpellboundWatchStreamEnabled(sbStream);
+      setWatchLinkStatus(sbWatchStatus);
       setSpellboundImportedCount(sbCount);
     } catch (error) {
       console.error('Error loading settings:', error);
@@ -178,6 +202,87 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     } catch (error) {
       console.error('[Settings] SpellboundOS watch alerts toggle error:', error);
     }
+  };
+
+  const handleSpellboundWatchStreamToggle = async (enabled: boolean) => {
+    try {
+      await spellboundWatchLinkService.setWatchStreamEnabled(enabled);
+      setSpellboundWatchStreamEnabled(enabled);
+      Toast.show({
+        type: 'success',
+        text1: enabled ? 'Live Watch Telemetry On' : 'Live Watch Telemetry Off',
+        position: 'bottom',
+        visibilityTime: 2000,
+      });
+    } catch (error) {
+      console.error('[Settings] Watch telemetry stream toggle error:', error);
+    }
+  };
+
+  const handleConnectSpellboundWatch = async () => {
+    try {
+      const status = await spellboundWatchLinkService.connectWatch();
+      setWatchLinkStatus(status);
+      setSpellboundFitInstalled(status.installed);
+      if (!status.installed) {
+        showAlert(
+          'SpellboundFit Companion Not Found',
+          'Install and pair your watch in SpellboundFit (dev.spellboundfit) first, then return here to connect.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+      if (!status.paired) {
+        showAlert(
+          'Watch Not Paired Yet',
+          'Open SpellboundFit Companion to pair your SpellboundOS watch over encrypted BLE, then tap Connect again.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Open SpellboundFit',
+              onPress: () => {
+                hideAlert();
+                spellboundWatchLinkService.openCompanionApp();
+              },
+            },
+          ]
+        );
+        return;
+      }
+      Toast.show({
+        type: status.connected ? 'success' : 'info',
+        text1: status.connected ? 'SpellboundOS Watch Connected' : 'Connecting via SpellboundFit…',
+        text2: status.connected
+          ? `Encrypted BLE v${status.protocolVersion || 2}${status.watchBattery >= 0 ? ` • Battery ${status.watchBattery}%` : ''}`
+          : 'SpellboundFit Companion is reconnecting to your watch.',
+        position: 'top',
+        visibilityTime: 2800,
+      });
+    } catch (error) {
+      console.error('[Settings] Watch connect error:', error);
+    }
+  };
+
+  const handleOpenSpellboundCompanion = async () => {
+    const opened = await spellboundWatchLinkService.openCompanionApp();
+    if (!opened) {
+      showAlert(
+        'SpellboundFit Companion Not Installed',
+        'Install the SpellboundFit Companion app (dev.spellboundfit) to pair and manage your SpellboundOS watch.',
+        [{ text: 'OK' }]
+      );
+    }
+  };
+
+  const handleRefreshWatchLinkStatus = async () => {
+    const status = await spellboundWatchLinkService.getStatus();
+    setWatchLinkStatus(status);
+    setSpellboundFitInstalled(status.installed);
+  };
+
+  const handleOpenBodyProfile = () => {
+    const parent = navigation.getParent();
+    (parent || navigation).navigate('BodyProfile' as any);
   };
 
   const handlePingSpellboundWatch = async () => {
@@ -305,13 +410,16 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
                     if (await aospLocationService.isTracking().catch(() => false)) {
                       await aospLocationService.stopTracking().catch(() => {});
                     }
+                    await spellboundWatchLinkService.clearWorkoutStats().catch(() => {});
                     await spellboundNotificationService.cancelAllNotifications().catch(() => {});
                     await encryptedVaultService.purgeTransientCaches().catch(() => {});
 
                     await SecureNsecStorage.clearNsec();
                     await BunkerAuthProvider.clearSession();
-                    // Wipe this account's encrypted workout vault, checkpoint, AND personal stash
+                    // Wipe this account's encrypted workout vault, checkpoint, local body profile, AND personal stash
                     await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY).catch(() => {});
+                    await encryptedVaultService.deleteItem(LOCAL_BODY_PROFILE_VAULT_KEY).catch(() => {});
+                    localBodyProfileService.resetCache();
                     await encryptedVaultService.deleteItem('kratos_workout_checkpoint_v2').catch(() => {});
                     if (hexPubkey) {
                       const stashKey = `kratos_stash_${hexPubkey.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)}`;
@@ -384,10 +492,16 @@ export function useSettingsState(onSignOut?: () => void | Promise<void>) {
     ttsSettings,
     showExportModal, setShowExportModal, showImportModal, setShowImportModal,
     autoBackupEnabled, lastBackupTime, isRefreshing,
-    spellboundFitInstalled, spellboundWatchAlertsEnabled, spellboundImportedCount,
+    spellboundFitInstalled, spellboundWatchAlertsEnabled, spellboundWatchStreamEnabled,
+    watchLinkStatus, spellboundImportedCount,
     alert, hideAlert,
     handleTTSSettingChange, handleAutoBackupToggle,
     handleSpellboundWatchAlertsToggle,
+    handleSpellboundWatchStreamToggle,
+    handleConnectSpellboundWatch,
+    handleOpenSpellboundCompanion,
+    handleRefreshWatchLinkStatus,
+    handleOpenBodyProfile,
     handlePingSpellboundWatch,
     handleImportSpellboundFromClipboard,
     handleBack,

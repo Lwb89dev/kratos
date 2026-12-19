@@ -18,7 +18,7 @@ export interface NostrWorkout extends Workout {
   sourceApp?: string;
   location?: string;
   // The note's 'source' tag
-  dataSource?: 'gps' | 'manual' | 'healthkit' | 'RUNSTR';
+  dataSource?: 'gps' | 'manual' | 'healthkit' | 'RUNSTR' | 'spellboundos';
 }
 
 // Export consolidated types for external use

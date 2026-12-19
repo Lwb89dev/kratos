@@ -70,6 +70,8 @@ export interface WatchControlCardPayload {
   distanceText: string;
   durationText: string;
   primaryMetricText: string;
+  avgSpeedText?: string;
+  caloriesKcal?: number;
   isPaused: boolean;
   elevationGainMeters?: number;
 }
@@ -232,7 +234,15 @@ class SpellboundNotificationService {
       payload.elevationGainMeters && payload.elevationGainMeters >= 10
         ? ` • +${Math.round(payload.elevationGainMeters)}m`
         : '';
-    const body = `${payload.distanceText} • ${payload.durationText} • ${payload.primaryMetricText}${elevPart}`;
+    const calPart =
+      payload.caloriesKcal && payload.caloriesKcal > 0
+        ? ` • ${Math.round(payload.caloriesKcal)} kcal`
+        : '';
+    const speedPart =
+      payload.avgSpeedText && !payload.primaryMetricText.includes('km/h') && !payload.primaryMetricText.includes('mph')
+        ? ` • ${payload.avgSpeedText}`
+        : '';
+    const body = `${payload.distanceText} • ${payload.durationText} • ${payload.primaryMetricText}${speedPart}${calPart}${elevPart}`;
 
     try {
       await NativeKratosNotifications.postWatchControlCard(title, body, payload.isPaused);

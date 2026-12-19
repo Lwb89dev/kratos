@@ -104,6 +104,15 @@ export class WorkoutStatusTracker {
   }
 
   /**
+   * Forget that a workout is on Nostr (its note was deleted and could not be reposted),
+   * so History offers "Publish to Nostr" again.
+   */
+  async unmarkPosted(workoutId: string): Promise<void> {
+    this.statusCache.delete(workoutId);
+    await AsyncStorage.removeItem(`@runstr:workout_status:${workoutId}`);
+  }
+
+  /**
    * IDs of workouts already published to Nostr, from the cache loaded at startup
    */
   getPostedWorkoutIds(): Set<string> {

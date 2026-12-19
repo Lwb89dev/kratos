@@ -15,6 +15,8 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
 import { NostrFetchLogger } from '../utils/NostrFetchLogger';
 import { ProfileHero } from '../components/profile/ProfileHero';
+import { WarriorBadgesStrip } from '../components/badges/WarriorBadgesStrip';
+import { BodyProfileStrip } from '../components/profile/BodyProfileStrip';
 import { ScreenErrorBoundary } from '../components/ui/ScreenErrorBoundary';
 import { TopBar } from '../components/ui/TopBar';
 import { appPermissionService } from '../services/initialization/AppPermissionService';
@@ -84,6 +86,16 @@ const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({
   const handleEditPress = useCallback(() => {
     const parent = navigation.getParent();
     (parent || navigation).navigate('ProfileEdit' as any);
+  }, [navigation]);
+
+  const handleBadgesPress = useCallback(() => {
+    const parent = navigation.getParent();
+    (parent || navigation).navigate('WarriorBadges' as any);
+  }, [navigation]);
+
+  const handleBodyProfilePress = useCallback(() => {
+    const parent = navigation.getParent();
+    (parent || navigation).navigate('BodyProfile' as any);
   }, [navigation]);
 
   const renderTracker = () => {
@@ -157,6 +169,12 @@ const ProfileScreenComponent: React.FC<ProfileScreenProps> = ({
             {!isWorkoutActive && (
               <View style={styles.sectionGap}>
                 <ProfileHero user={user} onEditPress={handleEditPress} />
+                <View style={{ marginTop: 10 }}>
+                  <WarriorBadgesStrip onPress={handleBadgesPress} />
+                </View>
+                <View style={{ marginTop: 8 }}>
+                  <BodyProfileStrip onPress={handleBodyProfilePress} />
+                </View>
               </View>
             )}
 

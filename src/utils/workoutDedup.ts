@@ -11,6 +11,8 @@
  * Without key 2 an automatic backfill re-imports those workouts on every run.
  */
 
+import { normalizeMovementActivityType } from '../config/activities';
+
 export interface DedupCandidate {
   nostrEventId?: string | null;
   type?: string | null;
@@ -22,7 +24,7 @@ export const START_TIME_TOLERANCE_MS = 60_000;
 export const DURATION_TOLERANCE_S = 5;
 
 const normalizeType = (type?: string | null): string =>
-  (type ?? '').trim().toLowerCase();
+  normalizeMovementActivityType(type) ?? (type ?? '').trim().toLowerCase();
 
 export function isDuplicateWorkout(
   existing: DedupCandidate[],

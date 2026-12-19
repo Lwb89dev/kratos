@@ -89,6 +89,7 @@ export function localToWorkout(local: LocalWorkout, userId: string): Workout {
     terrain: local.terrain,
     routePoints: local.routePoints,
     routeNostrEventId: local.routeNostrEventId,
+    routeMapShared: local.routeMapShared,
     speed: local.speed,
     maxSpeed: local.maxSpeed,
     raceDistance: local.raceDistance,

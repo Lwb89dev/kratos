@@ -147,6 +147,7 @@ export class AmberNDKSigner implements NDKSigner {
         { type: 'sign_event', kind: 1301 }, // NIP-101e workout events
         { type: 'sign_event', kind: 33301 }, // Kratos opt-in route map events
         { type: 'sign_event', kind: 30078 }, // Encrypted app data backup
+        { type: 'sign_event', kind: 5 }, // NIP-09 deletion request (remove a published route map)
         { type: 'nip44_encrypt' },
         { type: 'nip44_decrypt' },
       ];

@@ -20,7 +20,10 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
+import { removeRouteMapFromNostr } from '../../services/nostr/removeRouteMap';
+import { REMOVE_MAP_CONFIRM, showRemoveMapResult } from './routeMapRemovalUi';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -51,6 +54,9 @@ import {
   type TerrainType,
 } from '../../utils/routeGeometry';
 import { spellboundNotificationService } from '../../services/native/SpellboundNotificationService';
+import { WarriorBadgeStorageService } from '../../services/badges/WarriorBadgeStorageService';
+import type { WarriorBadgeDefinition } from '../../config/warriorBadges';
+import { BadgeUnlockModal } from '../badges/BadgeUnlockModal';
 
 type PublishState =
   | 'ready'
@@ -102,6 +108,8 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   const [publishState, setPublishState] = useState<PublishState>('ready');
   const [publishedWithMap, setPublishedWithMap] = useState<boolean>(false);
   const [isMapDragging, setIsMapDragging] = useState<boolean>(false);
+  const [newlyUnlockedBadges, setNewlyUnlockedBadges] = useState<WarriorBadgeDefinition[]>([]);
+  const [removingMap, setRemovingMap] = useState<boolean>(false);
   const publishingRef = useRef(false);
 
   useEffect(() => {
@@ -200,6 +208,29 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workout, includeRouteMap, privacyZoneEnabled, hasRoute, terrain]);
 
+  const confirmRemoveMap = () => {
+    const workoutId = workout.localWorkoutId;
+    if (!workoutId || removingMap) return;
+    Alert.alert(REMOVE_MAP_CONFIRM.title, REMOVE_MAP_CONFIRM.message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: REMOVE_MAP_CONFIRM.confirm,
+        style: 'destructive',
+        onPress: async () => {
+          setRemovingMap(true);
+          const result = await removeRouteMapFromNostr(workoutId);
+          setRemovingMap(false);
+          showRemoveMapResult(result);
+          if (result.status === 'removed' || result.status === 'removedNotReposted') {
+            setPublishedWithMap(false);
+            setIncludeRouteMap(false);
+          }
+          if (result.status === 'removedNotReposted') setPublishState('ready');
+        },
+      },
+    ]);
+  };
+
   // Check if already published; never auto-publish a route map without user toggling/confirming
   useEffect(() => {
     if (!visible) return;
@@ -217,6 +248,15 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setPublishState('ready');
+
+      // Reconcile Warrior Badges locally (encrypted vault, monotonic) & celebrate new unlocks
+      WarriorBadgeStorageService.syncWithLocalWorkouts()
+        .then((res) => {
+          if (!cancelled && res.newlyUnlocked.length > 0) {
+            setNewlyUnlockedBadges(res.newlyUnlocked);
+          }
+        })
+        .catch(() => {});
     })();
     return () => {
       cancelled = true;
@@ -438,7 +478,11 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                         : 'Map stripped — publishes distance, time, elevation, terrain & calories only'}
                     </Text>
                   </View>
-                  <ThemedSwitch value={includeRouteMap} onValueChange={setIncludeRouteMap} />
+                  <ThemedSwitch
+                    value={includeRouteMap}
+                    onValueChange={setIncludeRouteMap}
+                    disabled={publishState === 'publishing'}
+                  />
                 </View>
               )}
 
@@ -484,6 +528,25 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 </TouchableOpacity>
               )}
 
+              {/* Undo a map shared by mistake */}
+              {publishState === 'published' && publishedWithMap && (
+                <TouchableOpacity
+                  onPress={confirmRemoveMap}
+                  disabled={removingMap}
+                  activeOpacity={0.85}
+                  style={styles.removeMapBtn}
+                >
+                  {removingMap ? (
+                    <ActivityIndicator size="small" color="#FCA5A5" />
+                  ) : (
+                    <>
+                      <Ionicons name="eye-off-outline" size={15} color="#FCA5A5" />
+                      <Text style={styles.removeMapText}>Remove route map from Nostr</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              )}
+
               {publishState === 'failed' && (
                 <Text style={styles.errorHint}>
                   Relay publish failed — your encrypted workout is safely stored on-device. Tap to retry.
@@ -524,6 +587,12 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           isPublishing={publishState === 'publishing'}
           onCancel={() => setShowPublishPreview(false)}
           onConfirmPublish={publish}
+        />
+
+        <BadgeUnlockModal
+          visible={newlyUnlockedBadges.length > 0}
+          badges={newlyUnlockedBadges}
+          onClose={() => setNewlyUnlockedBadges([])}
         />
       </PostingErrorBoundary>
     </Modal>
@@ -757,6 +826,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#BBF7D0',
     lineHeight: 17,
+  },
+  removeMapBtn: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.45)',
+  },
+  removeMapText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FCA5A5',
   },
   errorHint: {
     marginTop: 8,

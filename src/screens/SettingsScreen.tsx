@@ -70,8 +70,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onSetUnitSystem={state.setUnitSystem}
             spellboundFitInstalled={state.spellboundFitInstalled}
             spellboundWatchAlertsEnabled={state.spellboundWatchAlertsEnabled}
+            spellboundWatchStreamEnabled={state.spellboundWatchStreamEnabled}
+            watchLinkStatus={state.watchLinkStatus}
             spellboundImportedCount={state.spellboundImportedCount}
             onSpellboundWatchAlertsToggle={state.handleSpellboundWatchAlertsToggle}
+            onSpellboundWatchStreamToggle={state.handleSpellboundWatchStreamToggle}
+            onConnectSpellboundWatch={state.handleConnectSpellboundWatch}
+            onOpenSpellboundCompanion={state.handleOpenSpellboundCompanion}
+            onRefreshWatchLinkStatus={state.handleRefreshWatchLinkStatus}
+            onOpenBodyProfile={state.handleOpenBodyProfile}
             onPingSpellboundWatch={state.handlePingSpellboundWatch}
             onImportSpellboundFromClipboard={state.handleImportSpellboundFromClipboard}
           />

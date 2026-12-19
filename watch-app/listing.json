@@ -1,0 +1,6 @@
+{
+  "summary": "Live workout stats on your wrist for Kratos and RUNSTR",
+  "description": "Displays live distance, average speed, calories burned, elapsed time, heart rate, pace, and elevation gain from Kratos or RUNSTR via the encrypted SpellboundFit companion link. Includes wrist controls for Pause/Resume, Lap, and Stop with zero cloud or Google dependencies.",
+  "repository": "https://github.com/Lwb89dev/kratos",
+  "urls": ["https://github.com/Lwb89dev/kratos/releases/download/v0.2.0/kratos-watch.wasm"]
+}

@@ -31,7 +31,8 @@ export async function publishRun(workout: PublishableWorkout): Promise<PublishRu
       await LocalWorkoutStorageService.markAsSynced(
         workout.id,
         result.eventId,
-        result.routeEventId
+        result.routeEventId,
+        workout.includeRouteMap === true
       ).catch(() => {});
     }
     return { status: 'published', eventId: result.eventId, routeEventId: result.routeEventId };

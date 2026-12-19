@@ -3,25 +3,21 @@
 name: Kratos
 summary: De-Googled multi-sport Nostr fitness tracker with SpellboundOS support
 description: |
-  100% AOSP, Google Play Services-free multi-sport GPS workout tracker on Nostr.
-  Supports running, marathon, trail running, road cycling, gravel, MTB, hiking,
-  walking, nordic skiing, and ski touring, with native SpellboundFit / SpellboundOS
-  watch notification and local-first workout import support.
-
+    100% AOSP, Google Play Services-free multi-sport GPS workout tracker on Nostr.
+    Supports running, marathon, trail running, road cycling, gravel, MTB, hiking,
+    walking, nordic skiing, and ski touring, with native SpellboundFit / SpellboundOS
+    watch notification and local-first workout import support.
 license: MIT
-
 tags:
-  - fitness
-  - sports
-  - running
-  - cycling
-  - trail-running
-  - nostr
-  - aosp
-  - spellboundos
-
+    - fitness
+    - sports
+    - running
+    - cycling
+    - trail-running
+    - nostr
+    - aosp
+    - spellboundos
 icon: assets/images/icon.png
-
 release_notes: CHANGELOG.md
-
-release_source: ./android/app/build/outputs/apk/release/app-release.apk
+repository: https://github.com/lwb89dev/kratos
+metadata_sources: [github]

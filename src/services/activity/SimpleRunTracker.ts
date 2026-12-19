@@ -28,6 +28,8 @@ import {
   type AospLocationObject,
 } from '../native/AospLocationService';
 import { spellboundNotificationService } from '../native/SpellboundNotificationService';
+import { spellboundWatchLinkService } from '../native/SpellboundWatchLinkService';
+import { activityMetricsService } from './ActivityMetricsService';
 import { filterIncomingAospLocations } from './SimpleRunTrackerTask';
 import {
   formatPaceValue,
@@ -708,10 +710,40 @@ export class SimpleRunTracker {
       this.runningDistance > 0 && duration > 0
         ? (this.runningDistance / duration) * 3.6
         : 0;
+    const paceSecPerKm =
+      this.runningDistance > 0 && duration > 0
+        ? (duration / this.runningDistance) * 1000
+        : 0;
+    const caloriesKcal = activityMetricsService.estimateCalories(
+      this.activityType,
+      this.runningDistance,
+      duration,
+      undefined,
+      this.runningElevationGain
+    );
+    const avgSpeedText = `${formatSpeedValue(avgSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`;
     const primaryMetricText =
       activityConfig.primaryMetric === 'speed'
-        ? `${formatSpeedValue(avgSpeedKmh, unitSystem)} ${unitSystem === 'imperial' ? 'mph' : 'km/h'}`
-        : `${formatPaceValue(this.runningDistance > 0 ? (duration / this.runningDistance) * 1000 : 0, unitSystem)}/${unitSystem === 'imperial' ? 'mi' : 'km'}`;
+        ? avgSpeedText
+        : `${formatPaceValue(paceSecPerKm, unitSystem)}/${unitSystem === 'imperial' ? 'mi' : 'km'}`;
+
+    // Stream structured live stats directly to the Kratos / RUNSTR SpellboundOS watch app
+    spellboundWatchLinkService
+      .pushWorkoutStats({
+        active: true,
+        paused: this.isPaused,
+        unitSystem,
+        activityType: this.activityType,
+        sportName: activityConfig.label,
+        durationSec: duration,
+        distanceMeters: this.runningDistance,
+        avgSpeedKmh,
+        currentSpeedKmh: this.currentSpeedKmh,
+        caloriesKcal,
+        elevationGainMeters: Math.round(this.runningElevationGain),
+        paceSecPerKm,
+      })
+      .catch(() => {});
 
     spellboundNotificationService
       .syncWatchControlCard({
@@ -719,6 +751,8 @@ export class SimpleRunTracker {
         distanceText: distText,
         durationText: durText,
         primaryMetricText,
+        avgSpeedText,
+        caloriesKcal,
         isPaused: this.isPaused,
         elevationGainMeters: Math.round(this.runningElevationGain),
       })
@@ -840,7 +874,8 @@ export class SimpleRunTracker {
       maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
     };
 
-    // Dismiss active SpellboundOS watch control card before posting summary
+    // Dismiss active SpellboundOS watch control card & clear live watch app stream
+    spellboundWatchLinkService.clearWorkoutStats().catch(() => {});
     spellboundNotificationService.clearWatchControlCard().catch(() => {});
 
     // Post discrete non-ongoing summary notification for SpellboundFit -> SpellboundOS

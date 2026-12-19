@@ -31,6 +31,9 @@ import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import WorkoutStatusTracker from '../../../services/fitness/WorkoutStatusTracker';
 import { publishRun } from '../../../services/nostr/publishRun';
+import { removeRouteMapFromNostr } from '../../../services/nostr/removeRouteMap';
+import { mapMayBeOnNostr } from '../../../services/nostr/routeMapRemoval';
+import { REMOVE_MAP_CONFIRM, showRemoveMapResult } from '../../activity/routeMapRemovalUi';
 import type { PublishableWorkout } from '../../../services/nostr/workoutPublishingService';
 import { StatsCard } from '../StatsCard';
 import { WorkoutActionSheet, type WorkoutAction } from '../shared/WorkoutActionSheet';
@@ -241,6 +244,27 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
           : 'Couldn’t reach relays. Try again later.',
       });
     }
+  };
+
+  const handleRemoveMap = (workoutId: string) => {
+    setAlertConfig({
+      title: REMOVE_MAP_CONFIRM.title,
+      message: REMOVE_MAP_CONFIRM.message,
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        { text: REMOVE_MAP_CONFIRM.confirm, style: 'destructive', onPress: async () => {
+          setPostingWorkoutId(workoutId);
+          const result = await removeRouteMapFromNostr(workoutId);
+          setPostingWorkoutId(null);
+          if (result.status === 'removedNotReposted') {
+            setPostedIds((prev) => { const next = new Set(prev); next.delete(workoutId); return next; });
+          }
+          showRemoveMapResult(result);
+          await loadLocalWorkouts();
+        }},
+      ],
+    });
+    setAlertVisible(true);
   };
 
   const handleDeleteWorkout = async (workoutId: string) => {
@@ -457,6 +481,16 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
         label: 'Preview & Publish to Nostr',
         icon: 'eye-outline',
         onPress: () => openPublishPreview(workout),
+      });
+    }
+
+    if (isLocal && postingWorkoutId === null && mapMayBeOnNostr(workout, isOnNostr(workout))) {
+      actions.push({
+        id: 'remove-map',
+        label: 'Remove route map from Nostr',
+        icon: 'eye-off-outline',
+        destructive: true,
+        onPress: () => handleRemoveMap(workout.id),
       });
     }
 

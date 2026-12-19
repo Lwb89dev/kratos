@@ -3,6 +3,39 @@
 All notable changes to **Kratos** (`dev.spellboundfit.kratos`) are documented in this file.
 Historical entries prior to `0.1.0` preserve upstream [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) provenance.
 
+## [0.2.0] - 2026-12-19 - Warrior Badges, SpellboundOS Watch App, Local Body Profile & RUNSTR Interoperability
+
+Introduces **Kratos Warrior Badges** (all 41 bespoke graphic-novel cel-shaded achievements with NIP-58 support and hardware-encrypted persistence), a dedicated **SpellboundOS WebAssembly Watch App & live BLE telemetry link**, a **strictly on-device encrypted Body Profile**, **post-publish NIP-09 route map removal**, **Amber login profile retry**, and full **bidirectional RUNSTR ↔ Kratos interoperability**.
+
+> **Community Credit:** Special thanks to **Vaeringr** (`npub12ujuf2pf9qz66zvfrw0c2qx9jfyumxr28pn5575zry24z6aylqsqgnnume`) for the original idea behind **Warrior Badges**!
+
+### Warrior Badges & NIP-58 (41/41 Complete)
+- **41 Progressive Warrior Badges (`src/config/warriorBadges.ts`, `src/config/warriorBadgeAssets.ts`)**: Four cumulative distance tiers (*Tier I Bronze Initiate → Tier II Iron Hoplite → Tier III Champion → Tier IV War-Titan*) for all 10 Kratos outdoor sports (Walking, Running, Trail Running, Fondo/Marathon, Hiking, Road Cycling, Gravel, MTB, Nordic Skiing, and Ski Touring), plus the supreme **Tier V Pantheon Sovereign Titan** omni-sport mastery badge, bundled with 41 stripped 512×512 cel-shaded medallion artworks.
+- **Deterministic Offline-First Evaluation (`WarriorBadgeEngine`)**: Aggregates deduplicated distance across local GPS workouts, SpellboundOS imports, and verified Nostr `kind: 1301` history, triggering instant unlock celebrations in `WorkoutSummaryModal` and live progress tracking in `WarriorBadgesScreen` and `WarriorBadgesStrip`.
+- **Zero-Loss Encrypted Persistence (`WarriorBadgeStorageService`)**: Stores the per-account badge unlock ledger inside the AndroidKeyStore AES-256-GCM vault and preserves badge state across sign-out stashes (`accountRunStash`), NIP-44 cloud backups (`BackupService`), restores (`RestoreService`), and `kind: 1301` imports (`Nostr1301ImportService`).
+- **Hardened NIP-58 Protocol (`Nip58BadgeProtocol`, `KratosNip58Service`)**: Full support for Badge Definitions (`kind: 30009`), Badge Awards (`kind: 8`), strictly non-destructive Profile Badges merges (`kind: 10008`, preserving third-party badges from Roadstr/Damus/Primal), HTTPS raster-only image validation (anti-SSRF / anti-SVG), zero embedded issuer keys, and privacy-clean `kind: 1` milestone shares that strip all GPS coordinates.
+
+### SpellboundOS Watch App & Direct Live Telemetry Link
+- **WebAssembly Watch App (`watch-app/`)**: Lightweight, Google-free SpellboundOS watch app (`API level 2`, localized in **25 languages**) displaying live distance, average/current speed, calories burned, elapsed time, pace, elevation gain (`D+`), heart rate, and two-page wrist controls (**Pause/Resume**, **Lap**, **Stop** with two-tap confirmation).
+- **Direct Companion Telemetry Bridge (`KratosWatchLinkModule`, `KratosWatchTelemetryProvider`, `SpellboundWatchLinkService`)**: Streams live in-memory workout stats over local Android IPC (`content://dev.spellboundfit.watchlink`) through SpellboundFit's encrypted BLE link and verifies caller identity (`dev.spellboundfit`) on the exposed telemetry provider. Adds live watch connection status, battery/HR indicator, and streaming toggle in Settings.
+
+### Private On-Device Body Profile & Personalized Calories
+- **Zero-Nostr Biometric Vault (`BodyProfileScreen`, `BodyProfileStrip`, `LocalBodyProfileService`, `bodyProfileMetrics`)**: Optional on-device weight, height, age, and biological sex stored exclusively in AndroidKeyStore AES-256-GCM (never transmitted to Nostr relays, NIP-44 backups, or the watch BLE link). Computes BMI, BMR, TDEE, ideal weight range, body fat %, lean body mass, BSA, 5 heart-rate training zones, stride length, and personalized elevation-adjusted workout calorie estimates in `ActivityMetricsService`.
+
+### Privacy, Route Map Removal & Signer Reliability
+- **Post-Publish Route Map Removal (`removeRouteMap.ts`, `routeMapRemoval.ts`, `WorkoutSummaryModal`, `UnifiedWorkoutsTab`)**: Added "Remove route map from Nostr" from both the post-workout summary and History long-press menu — overwrites the addressable `kind: 33301` map with a tombstone, sends a NIP-09 `kind: 5` deletion request, and reposts a clean map-free `kind: 1301` workout event.
+- **Route-Stripped NIP-44 Backups (`BackupService`, `backupChunks.ts`, `PrivacyPolicyScreen`)**: Encrypted Nostr backups omit GPS route coordinates for workouts whose route map was not explicitly published, keeping unshared tracks strictly on-device.
+- **Amber Login Profile Retry (`profileRetry.ts`, `AuthContext.tsx`, `AmberNDKSigner.ts`)**: Automatically retries `kind: 0` profile loading in the background (3 s / 10 s / 30 s) when Amber returns before relays connect, eliminating stuck `"Amber User"` fallback profiles, and includes `kind: 5` permission in Amber NIP-55 requests.
+
+### Bidirectional RUNSTR ↔ Kratos Interoperability (9 Fixes)
+- **Kratos → RUNSTR Hashtag Compatibility (`run1301.ts`)**: `marathon` and `trail_running` events now also emit `#t Running`, and `gravel` / `mtb` events also emit `#t Cycling`, ensuring Kratos workouts appear seamlessly in RUNSTR feeds and filters.
+- **RUNSTR → Kratos Imperial & Legacy Parsing (`parse1301.ts`)**: Added conversion for imperial `avg_pace` (`min/mi` → `sec/km`), `avg_speed` / `max_speed` (`mph` → `km/h`), European comma decimals, sanitized content notes, `steps`/`terrain`/`source` preservation, and pre-delta sorting for out-of-order relay `split` tags.
+- **Running Leaderboard Classification (`isRunningWorkout.ts`, `NostrLeaderboardService.ts`)**: Unified RUNSTR (`run`, `half_marathon`) and Kratos (`running`, `marathon`, `trail_running`) running classification while cleanly excluding cycling, walking, hiking, and snow sports, plus deduplicated relay + local leaderboard merging (`mergeLeaderboardRuns`).
+- **Best-Effort Split Integrity (`bestEfforts.ts`)**: Accurately detects RUNSTR mile splits while guarding against corrupted/truncated split arrays so pace estimates cannot produce false fast times.
+- **Canonical Deduplication & Non-Destructive Profile Merges (`workoutDedup.ts`, `LocalWorkoutStorageService.ts`, `Nostr1301ImportService.ts`, `RestoreService.ts`, `NostrProfilePublisher.ts`, `profileValidation.ts`)**: Matched legacy RUNSTR sport aliases (`run`↔`running`, `bike`↔`cycling`) during dedup and preserved third-party `kind: 0` metadata fields (`lud06`, `pronouns`, custom fields, `nip05`) non-destructively on profile updates.
+
+---
+
 ## [0.1.0] - 2026-12-17 - Initial Kratos Release
 
 First signed standalone release of **Kratos**, a 100% de-Googled AOSP multi-sport fitness tracker on Nostr with two-way SpellboundOS watch integration, pure-2D mapping, and hardware-backed encrypted local storage.

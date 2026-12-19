@@ -23,7 +23,8 @@ import { readLegacyHabits, readLegacyJournal } from './legacyBackupLists';
 import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
 import type { LegacyHabit, LegacyJournalEntry } from './legacyBackupLists';
-import { simplifyRoutePoints } from '../../utils/routeGeometry';
+import { WarriorBadgeStorageService } from '../badges/WarriorBadgeStorageService';
+import type { PersistedBadgeUnlock } from '../badges/WarriorBadgeEngine';
 
 import {
   BACKUP_EVENT_KIND,
@@ -32,7 +33,9 @@ import {
   MAX_COMPRESSED_BYTES,
   chunkWorkouts,
   chunkDTag,
+  getChunkCount,
   hashString,
+  prepareWorkoutsForBackup,
   type WorkoutChunkPayload,
 } from './backupChunks';
 
@@ -40,6 +43,8 @@ import {
 // in case a relay dropped an old chunk.
 const CHUNK_HASHES_KEY = '@runstr:backup_chunk_hashes';
 const CHUNK_HASH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Highest chunk count published for this account, so chunks a smaller backup no longer uses get blanked
+const CHUNK_COUNT_KEY = '@runstr:backup_chunk_count';
 
 // Default relays for backup (reliable, high-availability)
 export const DEFAULT_BACKUP_RELAYS = [
@@ -74,6 +79,7 @@ export interface WorkoutBackupPayload {
   stepHistory?: DailyStepSummary[];
   habits?: LegacyHabit[];
   journal?: LegacyJournalEntry[];
+  warriorBadges?: PersistedBadgeUnlock[];
   preferences?: BackupPreferences;
 }
 
@@ -239,12 +245,28 @@ export class BackupService {
       }
       console.log(`[BackupService] ${chunks.length} workout chunk(s) up to date`);
 
+      // Blank chunks an earlier, larger backup left on relays: they may still hold coordinates
+      const previousCount = await this.getPreviousChunkCount(pubkey);
+      for (let i = chunks.length; i < previousCount; i++) {
+        const dTag = chunkDTag(i);
+        const blank = await this.encryptPayload({ version: BACKUP_VERSION, chunk: i, workouts: [] }, signer);
+        const blankEvent = await this.createBackupEvent(blank, pubkey, signer, dTag);
+        if ((await this.publishToRelays(blankEvent)).length === 0) {
+          throw new Error(`Failed to clear old backup chunk ${i + 1}`);
+        }
+        delete hashes[dTag];
+        await this.saveChunkHashes(pubkey, hashes);
+      }
+
       const mainContent = await this.encryptPayload({ ...payload, workouts: [] }, signer);
       // Zero-metadata relay tags: omit workout/habit/journal counts and date ranges
       const mainTags = [['chunks', String(chunks.length)]];
       event = await this.createBackupEvent(mainContent, pubkey, signer, BACKUP_D_TAG, mainTags);
       relaysPublished = await this.publishToRelays(event);
       console.log(`[BackupService] Published to ${relaysPublished.length} relays:`, relaysPublished);
+      if (relaysPublished.length > 0) {
+        await AsyncStorage.setItem(`${CHUNK_COUNT_KEY}:${pubkey}`, String(chunks.length)).catch(() => {});
+      }
     } catch (backupError) {
       console.error('[BackupService] Backup failed:', backupError);
       return {
@@ -276,28 +298,26 @@ export class BackupService {
   private async collectBackupData(): Promise<WorkoutBackupPayload> {
     const workoutService = LocalWorkoutStorageService.getInstance();
 
-    const [workouts, habits, journalEntries, unitSystem] = await Promise.all([
+    const [workouts, habits, journalEntries, unitSystem, warriorBadges] = await Promise.all([
       workoutService.getAllWorkouts(),
       readLegacyHabits(),
       readLegacyJournal(),
       AsyncStorage.getItem('@runstr:unit_system'),
+      WarriorBadgeStorageService.getUnlocks(),
     ]);
 
-    // Compact high-resolution GPS tracks for NIP-44 relay backup so multi-hour routes
-    // never exceed the 64 KB NIP-44 chunk envelope (local AES-256-GCM vault keeps full fidelity).
-    const compactWorkouts = workouts.map((w) =>
-      w.routePoints && w.routePoints.length > 180
-        ? { ...w, routePoints: simplifyRoutePoints(w.routePoints, 10, 180) }
-        : w
-    );
+    // Coordinates only for runs whose map is already public; compacted to fit NIP-44 chunks
+    // (the local AES-256-GCM vault keeps every route at full fidelity).
+    const compactWorkouts = prepareWorkoutsForBackup(workouts);
 
     return {
       version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
-      appVersion: Constants.expoConfig?.version || '0.1.0',
+      appVersion: Constants.expoConfig?.version || '0.2.0',
       workouts: compactWorkouts,
       habits: habits.length > 0 ? habits : undefined,
       journal: journalEntries.length > 0 ? journalEntries : undefined,
+      warriorBadges: warriorBadges.length > 0 ? warriorBadges : undefined,
       preferences: {
         unitSystem: (unitSystem as 'metric' | 'imperial') || 'metric',
       },
@@ -391,6 +411,35 @@ export class BackupService {
     await event.sign(signer);
 
     return event;
+  }
+
+  /**
+   * Chunk count of the last backup: stored locally, or read once from the account's
+   * main backup event on relays (verified author and signature) on a fresh install.
+   */
+  private async getPreviousChunkCount(pubkey: string): Promise<number> {
+    const stored = parseInt((await AsyncStorage.getItem(`${CHUNK_COUNT_KEY}:${pubkey}`)) || '', 10);
+    if (Number.isFinite(stored) && stored >= 0) return stored;
+    try {
+      const ndk = await GlobalNDKService.getInstance();
+      const events = await Promise.race([
+        ndk.fetchEvents({ kinds: [BACKUP_EVENT_KIND], authors: [pubkey], '#d': [BACKUP_D_TAG], limit: 5 }),
+        new Promise<Set<NDKEvent>>((resolve) => setTimeout(() => resolve(new Set()), 8000)),
+      ]);
+      let count = 0;
+      for (const e of events) {
+        if (e.pubkey?.toLowerCase() !== pubkey.toLowerCase()) continue;
+        try {
+          if (e.verifySignature(false) !== true) continue;
+        } catch {
+          continue;
+        }
+        count = Math.max(count, getChunkCount(e));
+      }
+      return count;
+    } catch {
+      return 0;
+    }
   }
 
   private async loadChunkHashes(pubkey: string): Promise<Record<string, string>> {

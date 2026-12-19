@@ -34,8 +34,15 @@ export interface ImportedNostrWorkout {
   sets?: number;
   notes?: string;
   elevation?: number; // meters (elevation gain)
+  elevationLoss?: number; // meters (elevation loss)
   pace?: number; // seconds per km
+  speed?: number; // avg km/h
+  maxSpeed?: number; // max km/h
+  terrain?: TerrainType;
+  steps?: number;
   splits?: Split[];
+  /** Original kind 1301 `source` tag ('gps' | 'manual' | 'healthkit' | 'RUNSTR' | 'spellboundos') */
+  nostrDataSource?: 'gps' | 'manual' | 'healthkit' | 'RUNSTR' | 'spellboundos';
 }
 
 export interface LocalWorkout {
@@ -59,6 +66,8 @@ export interface LocalWorkout {
   terrain?: TerrainType; // flat | rolling | hilly | mountain | trail | paved
   routePoints?: RoutePoint[]; // full recorded GPS track (encrypted at rest via AndroidKeyStore AES-256-GCM)
   routeNostrEventId?: string; // optional kind 33301 map event id when user opts in to publish route
+  /** true = published with the route map ON; false = published with it OFF; undefined = unknown (older build) */
+  routeMapShared?: boolean;
   pace?: number; // seconds per km
   speed?: number; // avg km/h
   maxSpeed?: number; // max km/h
@@ -67,6 +76,8 @@ export interface LocalWorkout {
   spellboundUuid?: string; // Stable RFC 4122 UUID from SpellboundOS
   spellboundOrigin?: string; // e.g. 'spellboundos-pw3'
   sensorProvenance?: string;
+  /** Original kind 1301 `source` tag preserved on Nostr imports (RUNSTR / Kratos / manual) */
+  nostrDataSource?: 'gps' | 'manual' | 'healthkit' | 'RUNSTR' | 'spellboundos';
 
   // Manual entry fields
   reps?: number;
@@ -541,7 +552,8 @@ export class LocalWorkoutStorageService {
   async markAsSynced(
     workoutId: string,
     nostrEventId: string,
-    routeNostrEventId?: string
+    routeNostrEventId?: string,
+    routeMapShared?: boolean
   ): Promise<void> {
     try {
       const { workouts, ok } = await this.readAllWorkoutsChecked();
@@ -561,6 +573,9 @@ export class LocalWorkoutStorageService {
       if (routeNostrEventId) {
         workout.routeNostrEventId = routeNostrEventId;
       }
+      if (typeof routeMapShared === 'boolean') {
+        workout.routeMapShared = routeMapShared;
+      }
       workout.syncedAt = new Date().toISOString();
 
       await this.persistWorkouts(workouts);
@@ -579,7 +594,18 @@ export class LocalWorkoutStorageService {
    */
   async updateWorkoutFields(
     workoutId: string,
-    patch: Partial<Pick<LocalWorkout, 'terrain' | 'notes' | 'routeLabel' | 'routeNostrEventId'>>
+    patch: Partial<
+      Pick<
+        LocalWorkout,
+        | 'terrain'
+        | 'notes'
+        | 'routeLabel'
+        | 'routeNostrEventId'
+        | 'routeMapShared'
+        | 'syncedToNostr'
+        | 'nostrEventId'
+      >
+    >
   ): Promise<void> {
     const { workouts, ok } = await this.readAllWorkoutsChecked();
     if (!ok) return;
@@ -656,8 +682,14 @@ export class LocalWorkoutStorageService {
       notes: workout.notes,
       // NEW: Include enhanced fields from Nostr
       elevation: workout.elevation,
+      elevationLoss: workout.elevationLoss,
       pace: workout.pace,
+      speed: workout.speed,
+      maxSpeed: workout.maxSpeed,
+      terrain: workout.terrain,
+      steps: workout.steps,
       splits: workout.splits,
+      nostrDataSource: workout.nostrDataSource,
       source: 'imported_nostr',
       createdAt: new Date().toISOString(),
       syncedToNostr: true, // Already exists on Nostr

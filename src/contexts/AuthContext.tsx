@@ -23,6 +23,10 @@ import type { User } from '../types';
 import { PerformanceLogger } from '../utils/PerformanceLogger';
 import { NostrFetchLogger } from '../utils/NostrFetchLogger';
 import { UnifiedSigningService } from '../services/auth/UnifiedSigningService';
+import {
+  AMBER_FALLBACK_NAME,
+  retryProfileLoad,
+} from '../services/auth/profileRetry';
 
 // Authentication state interface
 interface AuthState {
@@ -344,12 +348,22 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   /**
-   * Refresh profile in background without blocking
+   * Refresh profile in background without blocking. Resolves to whether a
+   * profile was applied. With `expectedNpub`, a profile that arrives after a
+   * sign-out or account switch is dropped.
    */
-  const refreshProfileInBackground = useCallback(async (): Promise<void> => {
+  const refreshProfileInBackground = useCallback(async (
+    expectedNpub?: string
+  ): Promise<boolean> => {
     try {
       const directUser =
         await DirectNostrProfileService.getCurrentUserProfile();
+      if (
+        expectedNpub &&
+        (await AsyncStorage.getItem('@runstr:npub')) !== expectedNpub
+      ) {
+        return false;
+      }
       if (directUser) {
         const user: User = {
           id: directUser.id,
@@ -374,9 +388,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         // Update cache
         const { appCache } = await import('../utils/cache');
         await appCache.set('current_user_profile', user, 5 * 60 * 1000);
+        return true;
       }
+      return false;
     } catch (error) {
       // Silent fail for background refresh
+      return false;
     }
   }, []);
 
@@ -481,6 +498,15 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       const { appCache } = await import('../utils/cache');
       await appCache.set('current_user_profile', result.user, 5 * 60 * 1000);
 
+      // The login-time kind 0 fetch often loses the race with the relay
+      // connection, leaving the generic fallback user. Retry in background.
+      if (result.user.name === AMBER_FALLBACK_NAME) {
+        const npub = result.user.npub;
+        void retryProfileLoad(
+          () => refreshProfileInBackground(npub),
+          async () => (await AsyncStorage.getItem('@runstr:npub')) === npub
+        );
+      }
 
       return { success: true };
     } catch (error) {
@@ -489,7 +515,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         error instanceof Error ? error.message : 'Amber Sign-In failed';
       return { success: false, error: errorMessage };
     }
-  }, []);
+  }, [refreshProfileInBackground]);
 
   /**
    * Sign out - clear all authentication state

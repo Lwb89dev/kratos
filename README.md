@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.0-8B5CF6.svg" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/Version-0.2.0-8B5CF6.svg" alt="Version 0.2.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8B5CF6.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Android-100%25%20AOSP-22C55E.svg" alt="100% AOSP" />
   <img src="https://img.shields.io/badge/Google%20Play%20Services-ZERO-EF4444.svg" alt="Zero GMS" />
@@ -65,10 +65,26 @@ Every discipline has its own GPS filter thresholds, primary metric (pace vs. spe
 
 ---
 
+## Warrior Badges & NIP-58 Achievements
+
+Kratos includes a **41-badge progressive achievement system** spanning all 10 outdoor sports (4 cumulative distance tiers per sport: *Tier I Bronze Initiate → Tier II Iron Hoplite → Tier III Champion → Tier IV War-Titan*) plus the supreme **Tier V Pantheon Sovereign Titan** omni-sport mastery badge:
+
+- **Offline-First & Hardware-Encrypted Ledger (`WarriorBadgeEngine` + `WarriorBadgeStorageService`)**: Evaluates deduplicated cumulative distance across local GPS workouts, SpellboundOS imports, and verified Nostr `kind: 1301` records with strict zero-loss persistence across sign-out stashes (`accountRunStash`) and NIP-44 encrypted backups/restores.
+- **Strict NIP-58 Interoperability (`Nip58BadgeProtocol` + `KratosNip58Service`)**: Supports official issuer-signed Badge Definitions (`kind: 30009`), immutable Badge Awards (`kind: 8`), non-destructive Profile Badges (`kind: 10008` — preserving all existing badges from Roadstr, Damus, Primal, and other clients), and optional privacy-clean milestone showcase notes (`kind: 1`) with **zero GPS coordinates or route leakage**.
+- **Anti-Doxxing & Security by Design**: Client builds never embed issuer private keys; remote badge images enforce HTTPS-only raster validation (rejecting SVG/SSRF); unlocked badges surface in the Profile strip, dedicated Warrior Badges gallery, and post-workout celebration modal.
+
+*Special thanks to **Vaeringr** (`npub12ujuf2pf9qz66zvfrw0c2qx9jfyumxr28pn5575zry24z6aylqsqgnnume`) for inspiring the Warrior Badges feature.*
+
+---
+
 ## Two-Way SpellboundOS & SpellboundFit Integration
 
 Kratos is engineered to interoperate natively and offline-first with **SpellboundFit** (`dev.spellboundfit`) and **SpellboundOS**:
 
+- **SpellboundOS WebAssembly Watch App & Direct BLE Telemetry Link (`watch-app/` + `KratosWatchLinkModule`)**:
+  - Dedicated Google-free WebAssembly watch app (`API level 2`, **25 languages**) paired through SpellboundFit Companion (`content://dev.spellboundfit.watchlink`, caller-verified `KratosWatchTelemetryProvider`), streaming live distance, speed, calories, elapsed time, pace, `D+`, and heart rate with wrist **Pause/Resume**, **Lap**, and **Stop** controls.
+- **Private On-Device Body Profile (`BodyProfileScreen` + `LocalBodyProfileService`)**:
+  - Strictly local hardware-encrypted biometric profile (weight, height, age, sex — never sent to Nostr, backups, or BLE) powering BMI/BMR/TDEE/HR zones and personalized elevation-adjusted workout calories.
 - **Live Watch Workout Control Card (`kratos_workout_watch_control`)**:
   - Posted as a non-ongoing notification with stable `(tag, id)` so SpellboundFit's `WatchNotificationListener` mirrors and updates it in-place on SpellboundOS without notification spam (while the silent ongoing GPS service notification on `kratos_tracking_active` stays phone-only).
   - Exposes 4 native Android `NotificationCompat.Action` buttons executed via `WatchNotificationListener.executeWatchAction()` back into `KratosWatchActionReceiver`:
@@ -155,6 +171,8 @@ Kratos stands on the shoulders of two open-source, Nostr-native projects:
   - **WGS-84 Vincenty geodesic distance** (`NativeMapDistance.kt` → `src/utils/routeGeometry.ts`): ellipsoidal distance computation with Haversine antipodal fallback.
   - **2D directional navigation cursor geometry** (`NativeMapCursorOverlayView.kt` → `src/components/map/Kratos2DMap.tsx`): arrowhead cursor path and GPS accuracy ring.
   - **Hardware-backed AndroidKeyStore AES-256-GCM vault pattern** (`NativeRoadTestProtectedPreferences.kt` → `KratosCryptoModule.kt` & `EncryptedVaultService.ts`): versioned GCM envelope with random 12-byte nonces, 128-bit auth tags, and key-bound AAD.
+
+- **Community Idea Credit**: Special thanks to **Vaeringr** (`npub12ujuf2pf9qz66zvfrw0c2qx9jfyumxr28pn5575zry24z6aylqsqgnnume`) for the original **Warrior Badges** idea.
 
 ## License
 

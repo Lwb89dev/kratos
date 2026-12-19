@@ -14,6 +14,7 @@ class KratosNativePackage : ReactPackage {
       KratosLocationModule(reactContext),
       KratosNotificationModule(reactContext),
       KratosCryptoModule(reactContext),
+      KratosWatchLinkModule(reactContext),
     )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

@@ -11,7 +11,9 @@ import { GlobalNDKService } from '../nostr/GlobalNDKService';
 import LocalWorkoutStorageService from './LocalWorkoutStorageService';
 import type { WorkoutType } from '../../types/workout';
 import type { NostrWorkout } from '../../types/nostrWorkout';
+import { normalizeActivityType } from '../../utils/activityInference';
 import { isValidHex64, securityRateLimiter } from '../../utils/security';
+import { WarriorBadgeStorageService } from '../badges/WarriorBadgeStorageService';
 
 export interface ImportResult {
   success: boolean;
@@ -84,7 +86,7 @@ export class Nostr1301ImportService {
       const events: NDKEvent[] = [];
       const seenIds = new Set<string>();
       const subscription = ndk.subscribe(
-        { kinds: [1301 as NDKKind], authors: [hexPubkey], limit: 500 },
+        { kinds: [1301 as NDKKind], authors: [hexPubkey], limit: 1000 },
         { cacheUsage: NDKSubscriptionCacheUsage.ONLY_RELAY }
       );
 
@@ -99,7 +101,7 @@ export class Nostr1301ImportService {
           resolve();
         };
         subscription.on('event', (event: NDKEvent) => {
-          if (done || events.length >= 500) {
+          if (done || events.length >= 1000) {
             finish();
             return;
           }
@@ -114,7 +116,7 @@ export class Nostr1301ImportService {
           }
           seenIds.add(event.id);
           events.push(event);
-          if (events.length >= 500) finish();
+          if (events.length >= 1000) finish();
         });
         subscription.on('eose', finish);
         setTimeout(finish, 5000);
@@ -122,7 +124,13 @@ export class Nostr1301ImportService {
 
       return events
         .map((e) =>
-          parse1301Event({ id: e.id, pubkey: e.pubkey, created_at: e.created_at ?? 0, tags: e.tags })
+          parse1301Event({
+            id: e.id,
+            pubkey: e.pubkey,
+            created_at: e.created_at ?? 0,
+            tags: e.tags,
+            content: e.content,
+          })
         )
         .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
     } catch (error) {
@@ -138,7 +146,7 @@ export class Nostr1301ImportService {
    */
   private async mergeIntoLocal(nostrWorkouts: NostrWorkout[]): Promise<number> {
     if (!nostrWorkouts.length) return 0;
-    return LocalWorkoutStorageService.saveImportedNostrWorkoutsBulk(
+    const importedCount = await LocalWorkoutStorageService.saveImportedNostrWorkoutsBulk(
       nostrWorkouts.map((w) => ({
         id: w.nostrEventId || w.id,
         type: this.normalizeWorkoutType(w.type),
@@ -150,10 +158,20 @@ export class Nostr1301ImportService {
         reps: w.reps,
         sets: w.sets,
         elevation: w.elevationGain,
+        elevationLoss: w.elevationLoss,
         pace: w.pace,
+        speed: w.speed,
+        maxSpeed: w.maxSpeed,
+        terrain: w.terrain,
+        steps: w.steps,
+        notes: w.notes,
         splits: w.splits,
+        nostrDataSource: w.dataSource,
       }))
     );
+    // Reconcile historical RUNSTR/Kratos 1301 workouts into Warrior Badges monotonically
+    await WarriorBadgeStorageService.syncWithLocalWorkouts().catch(() => {});
+    return importedCount;
   }
 
   /**
@@ -229,53 +247,15 @@ export class Nostr1301ImportService {
   }
 
   /**
-   * Normalize workout type to match LocalWorkout's WorkoutType
-   * Handles various formats from different Nostr apps
+   * Normalize workout type to match LocalWorkout's WorkoutType.
+   * Preserves all 10 Kratos movement sports AND all historical RUNSTR aliases
+   * so imported RUNSTR/Kratos kind 1301 workouts never collapse to 'other' and
+   * never lose earned distance/achievements.
    */
   private normalizeWorkoutType(type: string): WorkoutType {
-    const normalized = type.toLowerCase().trim();
-
-    // Map common variations
-    const typeMap: Record<string, WorkoutType> = {
-      run: 'running',
-      running: 'running',
-      jog: 'running',
-      jogging: 'running',
-
-      walk: 'walking',
-      walking: 'walking',
-      hike: 'hiking',
-      hiking: 'hiking',
-
-      cycle: 'cycling',
-      cycling: 'cycling',
-      bike: 'cycling',
-      biking: 'cycling',
-
-      swim: 'other', // Not supported - mapped to other
-      swimming: 'other', // Not supported - mapped to other
-
-      row: 'other', // Not supported - mapped to other
-      rowing: 'other', // Not supported - mapped to other
-
-      strength: 'strength',
-      'strength training': 'strength',
-      weights: 'strength',
-      lifting: 'strength',
-
-      yoga: 'other', // Not supported - mapped to other
-      meditation: 'meditation',
-      meditate: 'meditation',
-
-      fasting: 'fasting',
-      fast: 'fasting',
-
-      diet: 'diet',
-      meal: 'diet',
-      food: 'diet',
-    };
-
-    return typeMap[normalized] || 'other';
+    const normalized = normalizeActivityType(type);
+    if (normalized === 'strength_training') return 'strength';
+    return normalized;
   }
 }
 

@@ -17,6 +17,7 @@ import pako from 'pako';
 import type { NDKEvent, NDKFilter } from '@nostr-dev-kit/ndk';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
 import { isValidHex64 } from '../../utils/security';
+import { simplifyRoutePoints } from '../../utils/routeGeometry';
 
 export const BACKUP_EVENT_KIND = 30078;
 export const BACKUP_D_TAG = 'runstr-workout-backup';
@@ -69,6 +70,29 @@ export interface WorkoutChunkPayload {
 }
 
 export const chunkDTag = (index: number): string => `${BACKUP_D_TAG}:w${index}`;
+
+/** A run's route is already public only when it was published with the map ON. */
+export const routeIsPublic = (w: LocalWorkout): boolean =>
+  w.routeMapShared === true || !!w.routeNostrEventId;
+
+/**
+ * Workouts as they go into the relay backup. GPS coordinates leave the phone
+ * (even encrypted) only for runs whose map the user chose to publish; every
+ * other run is backed up without `routePoints`. Public routes are compacted so
+ * long tracks fit the NIP-44 chunk limit.
+ */
+export function prepareWorkoutsForBackup(workouts: LocalWorkout[]): LocalWorkout[] {
+  return workouts.map((w) => {
+    if (!w.routePoints) return w;
+    if (!routeIsPublic(w)) {
+      const { routePoints: _dropped, ...rest } = w;
+      return rest as LocalWorkout;
+    }
+    return w.routePoints.length > 180
+      ? { ...w, routePoints: simplifyRoutePoints(w.routePoints, 10, 180) }
+      : w;
+  });
+}
 
 export const compressedSize = (value: unknown): number =>
   pako.gzip(JSON.stringify(value)).length;

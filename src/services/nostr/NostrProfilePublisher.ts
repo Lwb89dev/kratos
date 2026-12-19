@@ -12,7 +12,13 @@ import { npubToHex } from '../../utils/ndkConversion';
 import { withTimeout, NOSTR_TIMEOUTS } from '../../utils/nostrTimeout';
 import unifiedCache from '../cache/UnifiedNostrCache';
 import { CacheKeys, CacheTTL } from '../../constants/cacheTTL';
-import { isSafeHttpsUrl, sanitizeText, securityRateLimiter } from '../../utils/security';
+import {
+  isSafeHttpsUrl,
+  isValidHex64,
+  safeJsonParse,
+  securityRateLimiter,
+} from '../../utils/security';
+import { mergeProfileMetadata } from '../../utils/profileValidation';
 
 export interface EditableProfile {
   name?: string; // Display name
@@ -72,9 +78,12 @@ export class NostrProfilePublisher {
       }
 
       const ndk = await GlobalNDKService.getInstance();
+      const user = await signer.user();
+      const existingRaw = await this.fetchExistingKind0Raw(ndk, user.pubkey);
+
       const event = new NDKEvent(ndk);
       event.kind = 0;
-      event.content = JSON.stringify(this.buildMetadata(profile));
+      event.content = JSON.stringify(mergeProfileMetadata(existingRaw, profile));
       event.tags = [];
       event.created_at = Math.floor(Date.now() / 1000);
 
@@ -160,21 +169,39 @@ export class NostrProfilePublisher {
     };
   }
 
-  /** kind 0 content: sanitized name falls back to display_name */
-  private buildMetadata(profile: EditableProfile): Record<string, string> {
-    const metadata: Record<string, string> = {};
-    const name = sanitizeText(profile.display_name || profile.name, 50);
-    if (name) metadata.name = name;
-    if (profile.display_name && profile.name && profile.display_name !== profile.name) {
-      metadata.display_name = sanitizeText(profile.display_name, 50);
+  /**
+   * Fetch the user's latest verified kind 0 metadata object from relays so editing
+   * a profile in Kratos preserves fields written by RUNSTR or other Nostr clients
+   * (e.g., lud06, pronouns, custom tags, or fields untouched by the form).
+   */
+  private async fetchExistingKind0Raw(
+    ndk: Awaited<ReturnType<typeof GlobalNDKService.getInstance>>,
+    pubkey: string
+  ): Promise<Record<string, unknown>> {
+    try {
+      const hex = pubkey.toLowerCase();
+      if (!isValidHex64(hex)) return {};
+      const events = await withTimeout(
+        ndk.fetchEvents({ kinds: [0], authors: [hex], limit: 4 }),
+        3500,
+        'Fetch existing kind 0'
+      );
+      const latest = Array.from(events)
+        .filter((ev) => {
+          if (!isValidHex64(ev.id) || ev.pubkey?.toLowerCase() !== hex) return false;
+          try {
+            return ev.verifySignature(false) === true;
+          } catch {
+            return false;
+          }
+        })
+        .sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0))[0];
+      if (!latest?.content) return {};
+      const parsed = safeJsonParse<Record<string, unknown>>(latest.content, 8192);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
     }
-    if (profile.about) metadata.about = sanitizeText(profile.about, 500);
-    if (profile.picture && isSafeHttpsUrl(profile.picture)) metadata.picture = profile.picture.trim();
-    if (profile.banner && isSafeHttpsUrl(profile.banner)) metadata.banner = profile.banner.trim();
-    if (profile.lud16) metadata.lud16 = sanitizeText(profile.lud16, 128);
-    if (profile.website && isSafeHttpsUrl(profile.website)) metadata.website = profile.website.trim();
-    if (profile.nip05) metadata.nip05 = sanitizeText(profile.nip05, 128);
-    return metadata;
   }
 
   /**

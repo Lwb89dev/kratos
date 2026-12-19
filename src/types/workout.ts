@@ -104,6 +104,7 @@ export interface Workout {
     acc?: number;
   }>;
   routeNostrEventId?: string; // optional kind 33301 route map event id
+  routeMapShared?: boolean; // published with the route map ON (undefined = unknown, older build)
   speed?: number; // avg km/h
   maxSpeed?: number; // max km/h
   raceDistance?: string; // Race preset (e.g., '5k', '10k', 'half', 'marathon')

@@ -26,7 +26,7 @@ import { GlobalNDKService } from '../nostr/GlobalNDKService';
 import unifiedCache from '../cache/UnifiedNostrCache';
 import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
 import { parse1301Event } from '../fitness/parse1301';
-import { isMovementWorkout } from '../../utils/isRunningWorkout';
+import { isRunningLeaderboardWorkout } from '../../utils/isRunningWorkout';
 import {
   isSafeHttpsUrl,
   isValidHex64,
@@ -167,15 +167,55 @@ async function fetchProfiles(
   return profiles;
 }
 
-/** This week's runs saved on this phone, as the signed-in user. */
-async function localRunsThisWeek(weekStart: number): Promise<RunForRanking[]> {
+/**
+ * Pure helper: deduplicates relay and local runs for the same runner within a
+ * 60-second start window and 5-second duration window (RUNSTR + Kratos parity).
+ */
+export interface LeaderboardRunCandidate extends RunForRanking {
+  eventId?: string;
+  startSeconds?: number;
+}
+
+export function mergeLeaderboardRuns(
+  relayRuns: LeaderboardRunCandidate[],
+  localRuns: LeaderboardRunCandidate[]
+): RunForRanking[] {
+  const merged: LeaderboardRunCandidate[] = [...relayRuns];
+  for (const local of localRuns) {
+    const duplicate = merged.some((r) => {
+      if (r.pubkey !== local.pubkey) return false;
+      if (local.eventId && r.eventId && local.eventId === r.eventId) return true;
+      if (
+        local.startSeconds !== undefined &&
+        r.startSeconds !== undefined &&
+        Math.abs(r.startSeconds - local.startSeconds) <= 60 &&
+        Math.abs(r.durationSeconds - local.durationSeconds) <= 5
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (!duplicate) merged.push(local);
+  }
+  return merged;
+}
+
+/** This week's foot-running workouts saved on this phone, as the signed-in user. */
+async function localRunsThisWeek(weekStart: number): Promise<LeaderboardRunCandidate[]> {
   const myHex = await AsyncStorage.getItem('@runstr:hex_pubkey');
   if (!myHex) return [];
   const workouts = await LocalWorkoutStorageService.getAllWorkouts();
   return workouts
-    .filter((w) => isMovementWorkout(w) && new Date(w.startTime).getTime() / 1000 >= weekStart)
+    .filter((w) => {
+      if (!isRunningLeaderboardWorkout(w)) return false;
+      if (w.source === 'manual_entry' || w.nostrDataSource === 'manual') return false;
+      const startSec = new Date(w.startTime).getTime() / 1000;
+      return Number.isFinite(startSec) && startSec >= weekStart;
+    })
     .map((w) => ({
-      pubkey: myHex,
+      pubkey: myHex.toLowerCase(),
+      eventId: w.nostrEventId,
+      startSeconds: Math.floor(new Date(w.startTime).getTime() / 1000),
       distanceMeters: w.distance ?? 0,
       durationSeconds: w.duration,
       splits: w.splits,
@@ -201,26 +241,34 @@ class NostrLeaderboardServiceClass {
       const [events, localRuns] = await Promise.all([
         fetchFromFastestRelays({
           kinds: [1301 as NDKKind],
-          '#t': ['Running', 'running'],
+          // Retrocompatible with both RUNSTR (#t Running/running/run/RUNSTR) and Kratos (Marathon/TrailRunning)
+          '#t': ['Running', 'running', 'Run', 'run', 'Marathon', 'marathon', 'TrailRunning', 'trail_running', 'RUNSTR'],
           since: weekStart,
           limit: MAX_RELAY_EVENTS,
         }),
         localRunsThisWeek(weekStart),
       ]);
 
-      const relayRuns: RunForRanking[] = events
+      const relayRuns: LeaderboardRunCandidate[] = events
         .map((e) =>
           parse1301Event({ id: e.id, pubkey: e.pubkey, created_at: e.created_at ?? 0, tags: e.tags })
         )
-        .filter((w) => w.type === 'running')
+        .filter((w) => {
+          if (!isRunningLeaderboardWorkout(w)) return false;
+          if (w.dataSource === 'manual') return false;
+          const startSec = new Date(w.startTime).getTime() / 1000;
+          return Number.isFinite(startSec) && startSec >= weekStart;
+        })
         .map((w) => ({
-          pubkey: w.nostrPubkey,
+          pubkey: w.nostrPubkey.toLowerCase(),
+          eventId: w.nostrEventId,
+          startSeconds: Math.floor(new Date(w.startTime).getTime() / 1000),
           distanceMeters: w.distance ?? 0,
           durationSeconds: w.duration,
           splits: w.splits,
         }));
 
-      const runs = [...relayRuns, ...localRuns];
+      const runs = mergeLeaderboardRuns(relayRuns, localRuns);
       const ranked = RACES.map((race) => ({ race, efforts: rankRace(runs, race) }));
       const authors = [...new Set(ranked.flatMap((r) => r.efforts.map((e) => e.pubkey)))];
       const profiles = await fetchProfiles(authors);

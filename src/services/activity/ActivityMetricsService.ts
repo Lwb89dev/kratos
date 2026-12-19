@@ -5,6 +5,8 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getActivityConfig } from '../../config/activities';
+import { computePersonalizedCalories } from '../../utils/bodyProfileMetrics';
+import { localBodyProfileService } from '../profile/LocalBodyProfileService';
 
 const STRIDE_LENGTH_KEY = '@runstr:stride_length';
 const UNIT_PREFERENCE_KEY = '@runstr:unit_preference';
@@ -45,6 +47,20 @@ class ActivityMetricsService {
 
   private constructor() {
     this.loadPreferences();
+    localBodyProfileService.subscribe((_profile, indices) => {
+      if (indices?.estimatedStrideMeters) {
+        this.strideLength = indices.estimatedStrideMeters;
+      }
+    });
+    localBodyProfileService
+      .load()
+      .then(() => {
+        const indices = localBodyProfileService.getCachedIndices();
+        if (indices?.estimatedStrideMeters) {
+          this.strideLength = indices.estimatedStrideMeters;
+        }
+      })
+      .catch(() => {});
   }
 
   static getInstance(): ActivityMetricsService {
@@ -189,13 +205,16 @@ class ActivityMetricsService {
   }
 
   /**
-   * Estimate calories burned
+   * Estimate calories burned.
+   * Uses the user's strictly local-only biometric profile (weight, height, age, sex)
+   * when configured; falls back gracefully to default 70 kg MET model otherwise.
    */
   estimateCalories(
     activityType: string,
     distanceMeters: number,
     durationSeconds: number,
-    weightKg: number = 70
+    weightKg?: number,
+    elevationGainMeters: number = 0
   ): number {
     if (durationSeconds <= 0) return 0;
     const hours = durationSeconds / 3600;
@@ -227,7 +246,15 @@ class ActivityMetricsService {
       if (config.id === 'mtb' || config.id === 'gravel') met += 0.8;
     }
 
-    return Math.round(met * weightKg * hours);
+    const localProfile = weightKg === undefined ? localBodyProfileService.getCachedProfile() : null;
+    if (localProfile) {
+      return computePersonalizedCalories(met, durationSeconds, localProfile, elevationGainMeters);
+    }
+
+    const effectiveWeight = weightKg ?? 70;
+    const climbKcal =
+      elevationGainMeters > 0 ? effectiveWeight * elevationGainMeters * 0.00977 : 0;
+    return Math.round(met * effectiveWeight * hours + climbKcal);
   }
 
   /**

@@ -1,9 +1,9 @@
 # Kratos — De-Googled AOSP Multi-Sport Fitness Tracker (Fork di RUNSTR)
 
-**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.1.0)  
+**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.0)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
 **Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
-**Ultimo aggiornamento:** 2026-12-17
+**Ultimo aggiornamento:** 2026-12-19
 
 ---
 
@@ -88,7 +88,23 @@
 
 ---
 
-## 5. Verifica & Build (Completati)
+## 5. Warrior Badges (NIP-58) & Interoperabilità RUNSTR ↔ Kratos (v0.2.0)
+
+- [x] **Motore Warrior Badges & Sicurezza NIP-58** (*idea suggerita da Vaeringr `npub12ujuf2pf9qz66zvfrw0c2qx9jfyumxr28pn5575zry24z6aylqsqgnnume`*)
+  - Catalogo centrale da **41 badge progressivi** (`src/config/warriorBadges.ts` + `src/config/warriorBadgeAssets.ts`): 4 tier per ognuno dei 10 sport + Pantheon Sovereign Titan (Tier V).
+  - Motore offline-first (`WarriorBadgeEngine.ts`), ledger cifrato nel vault AES-256-GCM (`WarriorBadgeStorageService.ts`), persistenza zero-loss in `accountRunStash.ts`, `BackupService.ts`, `RestoreService.ts`, `Nostr1301ImportService.ts`.
+  - Protocollo NIP-58 hardened (`Nip58BadgeProtocol.ts`, `KratosNip58Service.ts`): `kind: 30009` / `8` / `10008` non-distruttivo, zero chiavi issuer nel client, validazione HTTPS raster-only, condivisione `kind: 1` anti-doxxing senza coordinate GPS.
+  - UI completa: `WarriorBadgesScreen.tsx`, `WarriorBadgesStrip.tsx`, `BadgeDetailModal.tsx`, `BadgeUnlockModal.tsx`, `WarriorBadgeArtwork.tsx` integrati in `App.tsx`, `ProfileScreen.tsx` e `WorkoutSummaryModal.tsx`.
+- [x] **9 Fix di Interoperabilità Bidirezionale RUNSTR ↔ Kratos**
+  - Tag `#t Running` / `#t Cycling` cross-sport (`run1301.ts`), parsing imperiale `min/mi` + `mph` + decimali con virgola + split fuori ordine (`parse1301.ts`), classificazione leaderboard corsa (`isRunningWorkout.ts`, `NostrLeaderboardService.ts`), protezione split troncati (`bestEfforts.ts`), dedup alias sport (`workoutDedup.ts`, `LocalWorkoutStorageService.ts`, `Nostr1301ImportService.ts`, `RestoreService.ts`), merge non-distruttivo `kind: 0` (`NostrProfilePublisher.ts`, `profileValidation.ts`).
+- [x] **41/41 artwork Warrior Badges completati, verificati visivamente e registrati** in `assets/images/badges/` e `src/config/warriorBadgeAssets.ts` (tutti i 10 sport T1–T4 + Pantheon Tier V).
+- [x] **SpellboundOS Watch App (`watch-app/`) & Direct Live Telemetry Link** (`KratosWatchLinkModule.kt`, `KratosWatchTelemetryProvider.kt`, `SpellboundWatchLinkService.ts`): app WebAssembly API 2 in 25 lingue con streaming in tempo reale di distanza, velocità media/istantanea, calorie, tempo, passo, D+, HR e comandi da polso tramite SpellboundFit.
+- [x] **Private On-Device Body Profile (`BodyProfileScreen.tsx`, `LocalBodyProfileService.ts`, `bodyProfileMetrics.ts`)**: profilo biometrico cifrato solo su dispositivo (AndroidKeyStore AES-256-GCM, mai sincronizzato su Nostr/backup/BLE) per BMI, BMR, TDEE, zone FC e stima personalizzata delle calorie.
+- [x] **Rimozione post-pubblicazione mappa (NIP-09) & Amber Profile Retry**: `removeRouteMap.ts` (`kind: 33301` tombstone + `kind: 5` deletion + repost `kind: 1301` pulito), backup NIP-44 senza tracce non pubblicate e retry automatico del profilo `kind: 0` dopo login Amber.
+
+---
+
+## 6. Verifica & Build (v0.1.0 Completata, v0.2.0 in preparazione)
 
 - `npx tsc --noEmit`: 0 errori.
 - Jest suite Kratos (`routeGeometry`, `activities`, `kratosMultiSport1301`, `DistanceFreezeTest`): tutti verdi.

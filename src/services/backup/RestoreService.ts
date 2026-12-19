@@ -16,6 +16,8 @@ import { mergeLegacyHabits, mergeLegacyJournal } from './legacyBackupLists';
 import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import type { LocalWorkout } from '../fitness/LocalWorkoutStorageService';
 import { isValidHex64, safeJsonParse } from '../../utils/security';
+import { normalizeActivityType } from '../../utils/activityInference';
+import { WarriorBadgeStorageService } from '../badges/WarriorBadgeStorageService';
 
 // Backup event kind
 import {
@@ -388,6 +390,14 @@ export class RestoreService {
         await this.importPreferences(backup.payload.preferences);
       }
 
+      // Monotonically merge restored Warrior Badges & reconcile with restored workouts
+      if (Array.isArray(backup.payload.warriorBadges) && backup.payload.warriorBadges.length > 0) {
+        await WarriorBadgeStorageService.mergeRestoredUnlocks(backup.payload.warriorBadges).catch(
+          () => {}
+        );
+      }
+      await WarriorBadgeStorageService.syncWithLocalWorkouts().catch(() => {});
+
       console.log('[RestoreService] Import complete:', result);
       return result;
     } catch (error) {
@@ -427,12 +437,42 @@ export class RestoreService {
     let imported = 0;
     let skipped = 0;
 
-    for (const workout of workouts) {
-      // Check for duplicates
+    for (const rawWorkout of workouts) {
+      if (!rawWorkout || typeof rawWorkout !== 'object' || !rawWorkout.id) {
+        skipped++;
+        continue;
+      }
+
+      // Normalize legacy RUNSTR types ('run' -> 'running', 'bike' -> 'cycling', etc.)
+      // and coerce non-string startTime/endTime safely so restored backups never crash History.
+      const startTime =
+        typeof rawWorkout.startTime === 'string'
+          ? rawWorkout.startTime
+          : rawWorkout.startTime
+          ? new Date(rawWorkout.startTime as any).toISOString()
+          : '';
+      if (!startTime || Number.isNaN(Date.parse(startTime))) {
+        skipped++;
+        continue;
+      }
+      const normalizedType = rawWorkout.type
+        ? normalizeActivityType(String(rawWorkout.type))
+        : 'other';
+      const workout: LocalWorkout = {
+        ...rawWorkout,
+        type: normalizedType === 'strength_training' ? 'strength' : normalizedType,
+        startTime,
+        endTime:
+          typeof rawWorkout.endTime === 'string' && !Number.isNaN(Date.parse(rawWorkout.endTime))
+            ? rawWorkout.endTime
+            : new Date(Date.parse(startTime) + Math.max(rawWorkout.duration || 60, 60) * 1000).toISOString(),
+      };
+
+      const fingerprint = this.getWorkoutFingerprint(workout);
       const isDuplicate =
         existingIds.has(workout.id) ||
         (workout.nostrEventId && existingNostrIds.has(workout.nostrEventId)) ||
-        existingFingerprints.has(this.getWorkoutFingerprint(workout));
+        existingFingerprints.has(fingerprint);
 
       if (isDuplicate) {
         skipped++;
@@ -445,6 +485,8 @@ export class RestoreService {
         // path marked every restored run "On Nostr", published or not
         await workoutService.saveRestoredWorkout(workout);
         existingIds.add(workout.id);
+        if (workout.nostrEventId) existingNostrIds.add(workout.nostrEventId);
+        existingFingerprints.add(fingerprint);
         imported++;
       } catch (error) {
         console.warn('[RestoreService] Failed to import workout:', error);
@@ -459,9 +501,12 @@ export class RestoreService {
    * Create a fingerprint for workout matching (fallback deduplication)
    */
   private getWorkoutFingerprint(workout: LocalWorkout): string {
-    // Match by start time + type + distance (within tolerance)
-    const distanceKm = workout.distance ? Math.round(workout.distance / 100) : 0;
-    return `${workout.startTime.slice(0, 16)}_${workout.type}_${distanceKm}`;
+    // Match by normalized start minute + normalized type + distance (within 100m bucket)
+    const startKey =
+      typeof workout.startTime === 'string' ? workout.startTime.slice(0, 16) : '';
+    const normType = workout.type ? normalizeActivityType(String(workout.type)) : 'other';
+    const distanceBucket = workout.distance ? Math.round(workout.distance / 100) : 0;
+    return `${startKey}_${normType}_${distanceBucket}`;
   }
 
   /**

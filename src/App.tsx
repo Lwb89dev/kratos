@@ -146,6 +146,8 @@ import { PrivacyPolicyScreen } from './screens/PrivacyPolicyScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { WorkoutHistoryScreen } from './screens/WorkoutHistoryScreen';
 import { ProfileEditScreen } from './screens/ProfileEditScreen';
+import { WarriorBadgesScreen } from './screens/WarriorBadgesScreen';
+import { BodyProfileScreen } from './screens/BodyProfileScreen';
 import { theme } from './styles/theme';
 import {
   safeSetItem,
@@ -172,6 +174,8 @@ type AuthenticatedStackParamList = {
   PrivacyPolicy: undefined;
   WorkoutHistory: { userId: string; pubkey: string };
   ProfileEdit: undefined;
+  WarriorBadges: undefined;
+  BodyProfile: undefined;
 };
 
 const AuthenticatedStack = createStackNavigator<AuthenticatedStackParamList>();
@@ -317,6 +321,24 @@ const AuthenticatedNavigator: React.FC = () => {
           presentation: 'modal',
         }}
         component={ProfileEditScreen}
+      />
+
+      {/* Warrior Badges Trophy Vault */}
+      <AuthenticatedStack.Screen
+        name="WarriorBadges"
+        options={{
+          headerShown: false,
+        }}
+        component={WarriorBadgesScreen}
+      />
+
+      {/* Private On-Device Body Profile (Never Synced to Nostr) */}
+      <AuthenticatedStack.Screen
+        name="BodyProfile"
+        options={{
+          headerShown: false,
+        }}
+        component={BodyProfileScreen}
       />
 
     </AuthenticatedStack.Navigator>

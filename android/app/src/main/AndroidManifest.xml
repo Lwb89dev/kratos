@@ -74,5 +74,12 @@
     <receiver
       android:name=".KratosWatchActionReceiver"
       android:exported="false"/>
+
+    <!-- Local-only live workout telemetry provider for SpellboundFit Companion.
+         Caller package is strictly verified to dev.spellboundfit inside the provider. -->
+    <provider
+      android:name=".KratosWatchTelemetryProvider"
+      android:authorities="dev.spellboundfit.kratos.watchstats"
+      android:exported="true"/>
   </application>
 </manifest>

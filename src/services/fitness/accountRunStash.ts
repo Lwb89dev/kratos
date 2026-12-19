@@ -16,6 +16,7 @@ import {
   type LocalWorkout,
 } from './LocalWorkoutStorageService';
 import { encryptedVaultService } from '../native/EncryptedVaultService';
+import { WarriorBadgeStorageService } from '../badges/WarriorBadgeStorageService';
 
 const LEGACY_WORKOUTS_KEY = 'local_workouts';
 const legacyStashKey = (hexPubkey: string) => `${LEGACY_WORKOUTS_KEY}:${hexPubkey}`;
@@ -64,6 +65,7 @@ export async function stashRunsForSignOut(hexPubkey: string | null): Promise<voi
       await encryptedVaultService.deleteItem(ENCRYPTED_WORKOUTS_VAULT_KEY);
       await AsyncStorage.multiRemove([LEGACY_WORKOUTS_KEY, ...PER_ACCOUNT_FLAGS]);
     }
+    await WarriorBadgeStorageService.stashForSignOut(hexPubkey);
   } catch (error) {
     console.warn('[accountRunStash] stash failed:', error);
   } finally {
@@ -102,6 +104,7 @@ export async function claimStashedRuns(hexPubkey: string | null): Promise<void> 
       await AsyncStorage.removeItem(legacyStashKey(hexPubkey));
     }
     LocalWorkoutStorageService.getInstance().resetCache();
+    await WarriorBadgeStorageService.claimStashed(hexPubkey);
   } catch (error) {
     console.warn('[accountRunStash] claim failed:', error);
   }
