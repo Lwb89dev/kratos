@@ -11,6 +11,21 @@ export const AMBER_FALLBACK_NAME = 'Amber User';
 
 export const PROFILE_RETRY_DELAYS_MS: readonly number[] = [3000, 10000, 30000];
 
+/**
+ * True when the user object is still a placeholder fallback created before
+ * Nostr relays returned a real kind 0 profile (e.g. "Amber User", "User ...",
+ * or a synthetic `fallback_*` id).
+ */
+export function isFallbackProfileUser(
+  user: { id?: string; name?: string } | null | undefined
+): boolean {
+  if (!user) return true;
+  if (user.name === AMBER_FALLBACK_NAME) return true;
+  if (typeof user.id === 'string' && user.id.startsWith('fallback_')) return true;
+  if (typeof user.name === 'string' && /^User [a-z0-9]{6,}$/i.test(user.name)) return true;
+  return false;
+}
+
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 

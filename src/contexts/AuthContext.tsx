@@ -25,6 +25,7 @@ import { NostrFetchLogger } from '../utils/NostrFetchLogger';
 import { UnifiedSigningService } from '../services/auth/UnifiedSigningService';
 import {
   AMBER_FALLBACK_NAME,
+  isFallbackProfileUser,
   retryProfileLoad,
 } from '../services/auth/profileRetry';
 
@@ -84,6 +85,56 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   // Track cache subscription to prevent leaks on repeated calls
   const cacheUnsubscribeRef = useRef<(() => void) | null>(null);
+
+  /**
+   * Refresh profile in background without blocking. Resolves to whether a
+   * profile was applied. With `expectedNpub`, a profile that arrives after a
+   * sign-out or account switch is dropped.
+   */
+  const refreshProfileInBackground = useCallback(async (
+    expectedNpub?: string
+  ): Promise<boolean> => {
+    try {
+      const directUser =
+        await DirectNostrProfileService.getCurrentUserProfile();
+      if (
+        expectedNpub &&
+        (await AsyncStorage.getItem('@runstr:npub')) !== expectedNpub
+      ) {
+        return false;
+      }
+      if (directUser) {
+        const user: User = {
+          id: directUser.id,
+          name: directUser.name,
+          email: directUser.email,
+          npub: directUser.npub,
+          role: directUser.role || 'member',
+          teamId: directUser.teamId,
+          currentTeamId: directUser.currentTeamId,
+          createdAt: directUser.createdAt,
+          lastSyncAt: directUser.lastSyncAt,
+          bio: directUser.bio,
+          website: directUser.website,
+          picture: directUser.picture,
+          banner: directUser.banner,
+          lud16: directUser.lud16,
+          displayName: directUser.displayName,
+        };
+
+        setCurrentUser(user);
+
+        // Update cache
+        const { appCache } = await import('../utils/cache');
+        await appCache.set('current_user_profile', user, 5 * 60 * 1000);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      // Silent fail for background refresh
+      return false;
+    }
+  }, []);
 
   /**
    * Check for stored credentials (FAST - no network calls)
@@ -182,6 +233,15 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
               setCurrentUser(updatedUser as User ?? null);
             }
           );
+
+          // If a fallback profile (e.g. "Amber User") was cached from an earlier
+          // offline/raced launch, retry loading kind 0 in background.
+          if (isFallbackProfileUser(cachedUser)) {
+            void retryProfileLoad(
+              () => refreshProfileInBackground(storedNpub),
+              async () => (await AsyncStorage.getItem('@runstr:npub')) === storedNpub
+            );
+          }
         } else {
           NostrFetchLogger.cacheMiss('AuthContext.checkStoredCredentials', 'user profile');
           // ✅ ANDROID FIX: If no cached user, load from Nostr with timeout protection
@@ -203,14 +263,28 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
           setCurrentUser(fallbackUser);
 
-          // Try to upgrade to full profile in background (non-blocking)
+          // Try to upgrade to full profile in background (non-blocking), and if
+          // relays are still connecting on cold start, retry with backoff.
           NostrFetchLogger.end('AuthContext.checkStoredCredentials', 1, 'fallback user');
-          loadUserProfile().catch((err) => {
-            console.warn(
-              '⚠️ AuthContext: Profile upgrade failed, using fallback:',
-              err
-            );
-          });
+          loadUserProfile()
+            .then((loaded) => {
+              if (!loaded) {
+                void retryProfileLoad(
+                  () => refreshProfileInBackground(storedNpub),
+                  async () => (await AsyncStorage.getItem('@runstr:npub')) === storedNpub
+                );
+              }
+            })
+            .catch((err) => {
+              console.warn(
+                '⚠️ AuthContext: Profile upgrade failed, scheduling retry:',
+                err
+              );
+              void retryProfileLoad(
+                () => refreshProfileInBackground(storedNpub),
+                async () => (await AsyncStorage.getItem('@runstr:npub')) === storedNpub
+              );
+            });
         }
       } else {
         setIsAuthenticated(false);
@@ -226,13 +300,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       setIsAuthenticated(false);
       setCurrentUser(null);
     }
-  }, []);
+  }, [refreshProfileInBackground]);
 
   /**
    * Load user profile asynchronously (called after initial render)
-   * Uses global NDK instance for Nostr operations
+   * Uses global NDK instance for Nostr operations.
+   * Resolves to true when a real (non-fallback) Nostr profile is applied.
    */
-  const loadUserProfile = async (): Promise<void> => {
+  const loadUserProfile = async (): Promise<boolean> => {
     NostrFetchLogger.start('AuthContext.loadUserProfile');
     try {
       setConnectionStatus('Loading profile...');
@@ -286,14 +361,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
               updatedUser,
               5 * 60 * 1000
             );
+            NostrFetchLogger.end('AuthContext.loadUserProfile', 1, 'from cache + refresh');
+            return !isFallbackProfileUser(updatedUser);
           }
         } catch (error) {
           console.warn('⚠️ Failed to fetch fresh profile data:', error);
           // Continue with cached data
         }
 
-        NostrFetchLogger.end('AuthContext.loadUserProfile', 1, 'from cache + refresh');
-        return;
+        NostrFetchLogger.end('AuthContext.loadUserProfile', 1, 'from cache');
+        return !isFallbackProfileUser(cachedUser);
       }
 
       // No cache, load from Nostr
@@ -333,69 +410,22 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         // Cache the profile
         await appCache.set('current_user_profile', user, 5 * 60 * 1000);
         NostrFetchLogger.end('AuthContext.loadUserProfile', 1, 'from Nostr');
+        return !isFallbackProfileUser(user);
       } else {
         // No kind 0 came back (relays still connecting, timeout, or the
         // account never published one). The keys are still on the phone, so
         // stay signed in with the fallback user; a later refresh upgrades it.
         // Signing out here sent people to Login after a long time away.
         NostrFetchLogger.end('AuthContext.loadUserProfile', 0, 'no profile found');
+        return false;
       }
     } catch (error) {
       // Same: a failed profile fetch is not a reason to leave the app
       NostrFetchLogger.error('AuthContext.loadUserProfile', error as Error);
       console.warn('⚠️ Error loading profile, keeping current user:', error);
+      return false;
     }
   };
-
-  /**
-   * Refresh profile in background without blocking. Resolves to whether a
-   * profile was applied. With `expectedNpub`, a profile that arrives after a
-   * sign-out or account switch is dropped.
-   */
-  const refreshProfileInBackground = useCallback(async (
-    expectedNpub?: string
-  ): Promise<boolean> => {
-    try {
-      const directUser =
-        await DirectNostrProfileService.getCurrentUserProfile();
-      if (
-        expectedNpub &&
-        (await AsyncStorage.getItem('@runstr:npub')) !== expectedNpub
-      ) {
-        return false;
-      }
-      if (directUser) {
-        const user: User = {
-          id: directUser.id,
-          name: directUser.name,
-          email: directUser.email,
-          npub: directUser.npub,
-          role: directUser.role || 'member',
-          teamId: directUser.teamId,
-          currentTeamId: directUser.currentTeamId,
-          createdAt: directUser.createdAt,
-          lastSyncAt: directUser.lastSyncAt,
-          bio: directUser.bio,
-          website: directUser.website,
-          picture: directUser.picture,
-          banner: directUser.banner,
-          lud16: directUser.lud16,
-          displayName: directUser.displayName,
-        };
-
-        setCurrentUser(user);
-
-        // Update cache
-        const { appCache } = await import('../utils/cache');
-        await appCache.set('current_user_profile', user, 5 * 60 * 1000);
-        return true;
-      }
-      return false;
-    } catch (error) {
-      // Silent fail for background refresh
-      return false;
-    }
-  }, []);
 
   /**
    * Sign in with NIP-46 Remote Bunker (`bunker://...`) — private key stays on remote signer
@@ -424,6 +454,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           await appCache.set('current_user_profile', result.user, 5 * 60 * 1000);
         } catch {}
 
+        if (isFallbackProfileUser(result.user) && result.user.npub) {
+          const npub = result.user.npub;
+          void retryProfileLoad(
+            () => refreshProfileInBackground(npub),
+            async () => (await AsyncStorage.getItem('@runstr:npub')) === npub
+          );
+        }
+
         return { success: true };
       } catch (error) {
         return {
@@ -432,7 +470,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         };
       }
     },
-    []
+    [refreshProfileInBackground]
   );
 
   /**

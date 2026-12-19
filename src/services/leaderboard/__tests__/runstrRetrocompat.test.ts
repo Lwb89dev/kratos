@@ -3,7 +3,10 @@ import { buildRun1301 } from '../../nostr/run1301';
 import { isRunningLeaderboardWorkout } from '../../../utils/isRunningWorkout';
 import { isDuplicateWorkout } from '../../../utils/workoutDedup';
 import { mergeProfileMetadata } from '../../../utils/profileValidation';
-import { mergeLeaderboardRuns } from '../NostrLeaderboardService';
+import {
+  LEADERBOARD_RUNNING_TAGS,
+  mergeLeaderboardRuns,
+} from '../NostrLeaderboardService';
 import { bestEffortSeconds, rankRace, RACES, splitLengthMeters } from '../bestEfforts';
 
 describe('RUNSTR <-> Kratos Full Interoperability Suite', () => {
@@ -187,6 +190,14 @@ describe('RUNSTR <-> Kratos Full Interoperability Suite', () => {
     const ranked5k = rankRace(merged, RACES[0]);
     expect(ranked5k).toHaveLength(1);
     expect(ranked5k[0].seconds).toBe(Math.round((1120 / 5050) * 5000));
+  });
+
+  test('LEADERBOARD_RUNNING_TAGS excludes generic RUNSTR tag that floods relay limit', () => {
+    expect(LEADERBOARD_RUNNING_TAGS).toContain('Running');
+    expect(LEADERBOARD_RUNNING_TAGS).toContain('running');
+    expect(LEADERBOARD_RUNNING_TAGS).toContain('Marathon');
+    expect(LEADERBOARD_RUNNING_TAGS).toContain('TrailRunning');
+    expect(LEADERBOARD_RUNNING_TAGS.map((t) => t.toLowerCase())).not.toContain('runstr');
   });
 
   test('mergeProfileMetadata preserves RUNSTR/third-party kind 0 fields non-destructively', () => {

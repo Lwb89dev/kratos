@@ -47,7 +47,9 @@ export const PrivacyPolicyScreen: React.FC<{ navigation: any }> = ({
 
 • Route Map sharing (kind 33301) is OFF by default. If you toggle it ON, the preview renders your exact 2D map with an explicit location/doxxing warning before signing so you never accidentally reveal your home or workplace.
 
-• Shared a map by mistake? "Remove route map from Nostr" (post-run summary or long-press in History) sends a NIP-09 deletion request for the map and reposts the run without location. Most relays honor it, but a relay that ignores deletions, or anyone who already saved the map, may keep a copy.`,
+• Shared a map by mistake? "Request route map removal" (post-run summary or long-press in History) overwrites the map (kind 33301) with an empty version, sends a NIP-09 deletion request for the map and the old run note, and reposts the run without location.
+
+• This is a request, not a guarantee. Nostr cannot delete an event from every relay and app. Relays that follow the addressable-event rule replace the map with the empty version; a deletion request only asks. A relay that ignores both keeps serving the old map, and any app or indexer that already fetched it keeps its copy. Turn route sharing on only for routes you are comfortable staying public.`,
     },
     {
       title: '3. Encrypted Nostr backup',

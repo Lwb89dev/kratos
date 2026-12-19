@@ -42,15 +42,12 @@ export const NavigationDataProvider: React.FC<NavigationDataProviderProps> = ({
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Mirror AuthContext: it has already loaded the user, so never refetch here.
+  // Mirror AuthContext: propagate both identity changes and background kind 0
+  // profile refreshes (name, avatar, banner, bio) even when `id` stays the same.
   // Signing out clears the mirror so the next account never sees a stale profile.
   useEffect(() => {
-    if (!currentUser) {
-      setUser(null);
-    } else if (user?.id !== currentUser.id) {
-      setUser(currentUser);
-    }
-  }, [currentUser, user?.id]);
+    setUser(currentUser);
+  }, [currentUser]);
 
   // Pull-to-refresh: fetch the fresh kind 0 profile from relays.
   const refresh = useCallback(async (): Promise<void> => {

@@ -304,7 +304,7 @@ class KratosNip58ServiceClass {
       const signer = await UnifiedSigningService.getInstance().getSigner();
       if (!signer) return { status: 'no_signer' };
 
-      const version = Constants.expoConfig?.version || '0.2.0';
+      const version = Constants.expoConfig?.version || '0.2.1';
       const draft = buildMilestoneShareNote1({
         badge,
         validatedMeters,

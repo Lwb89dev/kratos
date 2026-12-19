@@ -198,7 +198,7 @@ export class UnifiedSigningService {
           osVersion: Platform.Version?.toString() || 'unknown',
           model: Constants.deviceName || 'unknown',
         },
-        appVersion: Constants.expoConfig?.version || '0.2.0',
+        appVersion: Constants.expoConfig?.version || '0.2.1',
       };
     } catch {
       return {
@@ -213,7 +213,7 @@ export class UnifiedSigningService {
           osVersion: 'unknown',
           model: 'unknown',
         },
-        appVersion: '0.2.0',
+        appVersion: '0.2.1',
       };
     }
   }

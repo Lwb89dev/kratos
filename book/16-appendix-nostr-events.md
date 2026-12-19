@@ -238,6 +238,17 @@ Used to request deletion of previously published events (e.g., social posts).
 }
 ```
 
+### Deletion is a request, not a guarantee
+
+NIP-09 itself says an event cannot be deleted from every relay and client. A relay that ignores kind 5 keeps serving the event, and anything a client or indexer already fetched stays where it is.
+
+Kratos's route map removal (`src/services/nostr/routeMapRemoval.ts`) sends two things:
+
+1. **A kind 33301 tombstone** with the same `d` tag (`route:<workoutId>`). This is the stronger half: relays that follow NIP-01 replace an older addressable event with a newer one by storage rule, even if they ignore deletions.
+2. **A kind 5 deletion request** for the map (by id and `a` address) and the old 1301 note. The 1301 note is a regular event, so this request is the only thing that covers its location tags.
+
+Neither reaches copies that were already fetched. UI copy must say "request"/"requested", never "removed" or "deleted from Nostr". The default that actually protects location is upstream: route sharing is off by default, and NIP-44 backups omit GPS for runs whose map was never published.
+
 ---
 
 ## Kind 30078: Encrypted Backup

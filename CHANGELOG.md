@@ -3,6 +3,19 @@
 All notable changes to **Kratos** (`dev.spellboundfit.kratos`) are documented in this file.
 Historical entries prior to `0.1.0` preserve upstream [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) provenance.
 
+## [0.2.1] - 2026-12-19 - Arena Leaderboard Relay Query & Profile Sync Hotfix
+
+Hotfix resolving missing weekly **Arena** entries after upgrading to `v0.2.0` and ensuring user Nostr `kind: 0` profiles load and propagate reliably on startup and login.
+
+### Fixed
+- **Arena Weekly Leaderboard Query (`NostrLeaderboardService`)**: Removed the generic `'RUNSTR'` tag from the `#t` relay filter (`LEADERBOARD_RUNNING_TAGS` now queries running-specific tags only: `Running`, `running`, `Run`, `run`, `Marathon`, `marathon`, `TrailRunning`, `trail_running`). Previously, high-volume non-running `#t RUNSTR` events (daily steps, walks, cycling, strength, meditation) saturated the 500-event relay cap and evicted earlier-in-the-week 5K/10K runs.
+- **Guaranteed Self-Author Arena Fetch (`NostrLeaderboardService`)**: Added a parallel `authors: [myHex]` `kind: 1301` query (`MAX_OWN_RELAY_EVENTS = 100`) deduplicated with global relay and local runs so the signed-in user's own weekly runs (including runs published from RUNSTR or other clients) are never dropped by global relay traffic or missing `#t` tags.
+- **Empty-Relay EOSE Grace Guard (`NostrLeaderboardService`)**: Only starts the 600 ms grace cutoff once at least one relay returns data (or all relays finish EOSE), preventing a fast empty/cold relay from aborting slower relays prematurely.
+- **Startup Profile Retry & Live Propagation (`profileRetry.ts`, `AuthContext.tsx`, `NavigationDataContext.tsx`)**: Added `isFallbackProfileUser()` detection and background `retryProfileLoad` on app startup (`checkStoredCredentials`) and NIP-46 Bunker logins when the profile is still a fallback placeholder (`Amber User`, `fallback_*`, `User ...`), and fixed `NavigationDataContext` so same-ID `kind: 0` profile updates propagate immediately to the Home screen without needing a workout start or manual pull-to-refresh.
+
+### Changed
+- **Route Map Removal Wording (`routeMapRemovalUi.ts`, `WorkoutSummaryModal`, `UnifiedWorkoutsTab`, `PrivacyPolicyScreen`)**: "Remove route map from Nostr" is now **"Request route map removal"**, the confirm button reads "Send request", and the success toast reads "Removal requested" instead of "Route map removed". NIP-09 deletion is a request: a relay that ignores `kind: 5` keeps serving the old note, and clients or indexers that already fetched the map keep their copy. The `kind: 33301` tombstone is the stronger half (relays replace addressable events by storage rule), but neither is a guarantee, and the UI and Privacy Policy now say so. Thanks to the community member who pointed this out.
+
 ## [0.2.0] - 2026-12-19 - Warrior Badges, SpellboundOS Watch App, Local Body Profile & RUNSTR Interoperability
 
 Introduces **Kratos Warrior Badges** (all 41 bespoke graphic-novel cel-shaded achievements with NIP-58 support and hardware-encrypted persistence), a dedicated **SpellboundOS WebAssembly Watch App & live BLE telemetry link**, a **strictly on-device encrypted Body Profile**, **post-publish NIP-09 route map removal**, **Amber login profile retry**, and full **bidirectional RUNSTR ↔ Kratos interoperability**.

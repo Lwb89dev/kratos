@@ -2,14 +2,14 @@
   "expo": {
     "name": "Kratos",
     "slug": "kratos",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "orientation": "portrait",
     "icon": "./assets/images/adaptive-icon.png",
     "scheme": "kratos",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "android": {
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#07060B"

@@ -33,7 +33,7 @@ import WorkoutStatusTracker from '../../../services/fitness/WorkoutStatusTracker
 import { publishRun } from '../../../services/nostr/publishRun';
 import { removeRouteMapFromNostr } from '../../../services/nostr/removeRouteMap';
 import { mapMayBeOnNostr } from '../../../services/nostr/routeMapRemoval';
-import { REMOVE_MAP_CONFIRM, showRemoveMapResult } from '../../activity/routeMapRemovalUi';
+import { REMOVE_MAP_CONFIRM, REMOVE_MAP_LABEL, showRemoveMapResult } from '../../activity/routeMapRemovalUi';
 import type { PublishableWorkout } from '../../../services/nostr/workoutPublishingService';
 import { StatsCard } from '../StatsCard';
 import { WorkoutActionSheet, type WorkoutAction } from '../shared/WorkoutActionSheet';
@@ -487,7 +487,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     if (isLocal && postingWorkoutId === null && mapMayBeOnNostr(workout, isOnNostr(workout))) {
       actions.push({
         id: 'remove-map',
-        label: 'Remove route map from Nostr',
+        label: REMOVE_MAP_LABEL,
         icon: 'eye-off-outline',
         destructive: true,
         onPress: () => handleRemoveMap(workout.id),

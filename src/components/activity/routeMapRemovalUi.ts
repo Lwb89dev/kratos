@@ -1,16 +1,23 @@
 /**
- * Shared copy and feedback for "Remove route map from Nostr" (summary + History).
+ * Shared copy and feedback for asking relays to drop a published route map (summary + History).
+ *
+ * Wording rule: Nostr deletion is a request (NIP-09), never a guarantee. Labels and
+ * toasts say "request"/"requested", not "removed", so the UI never promises the map is gone.
  */
 import Toast from 'react-native-toast-message';
 import type { RemoveRouteMapResult } from '../../services/nostr/removeRouteMap';
 
+/** Button / menu label in the post-run summary and the History long-press menu. */
+export const REMOVE_MAP_LABEL = 'Request route map removal';
+
 export const REMOVE_MAP_CONFIRM = {
-  title: 'Remove route map from Nostr?',
+  title: 'Request route map removal?',
   message:
-    'Kratos asks relays to delete the map and reposts this run with no location at all. ' +
-    'Most relays honor deletion requests, but one that ignores them, or anyone who already ' +
-    'saved the map, may still have a copy.',
-  confirm: 'Remove map',
+    'Kratos overwrites the map on relays with an empty version, sends a deletion request, ' +
+    'and reposts this run with no location at all.\n\n' +
+    'This is a request, not a guarantee. A relay that ignores it, and any app or indexer ' +
+    'that already fetched the map, can keep a copy.',
+  confirm: 'Send request',
 };
 
 export function showRemoveMapResult(result: RemoveRouteMapResult): void {
@@ -18,14 +25,14 @@ export function showRemoveMapResult(result: RemoveRouteMapResult): void {
     case 'removed':
       Toast.show({
         type: 'success',
-        text1: 'Route map removed',
-        text2: 'Deletion sent to relays. The run is on Nostr without location.',
+        text1: 'Removal requested',
+        text2: 'Relays were asked to drop the map. The run is reposted without location.',
       });
       return;
     case 'removedNotReposted':
       Toast.show({
         type: 'info',
-        text1: 'Route map removed',
+        text1: 'Removal requested',
         text2: 'The run couldn’t be reposted. Publish it again from History.',
       });
       return;
@@ -33,7 +40,7 @@ export function showRemoveMapResult(result: RemoveRouteMapResult): void {
       Toast.show({
         type: 'error',
         text1: 'No external signer',
-        text2: 'Sign in with Amber or Bunker to send the deletion.',
+        text2: 'Sign in with Amber or Bunker to send the request.',
       });
       return;
     default:

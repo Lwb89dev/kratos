@@ -23,7 +23,7 @@ import {
   Alert,
 } from 'react-native';
 import { removeRouteMapFromNostr } from '../../services/nostr/removeRouteMap';
-import { REMOVE_MAP_CONFIRM, showRemoveMapResult } from './routeMapRemovalUi';
+import { REMOVE_MAP_CONFIRM, REMOVE_MAP_LABEL, showRemoveMapResult } from './routeMapRemovalUi';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -541,7 +541,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                   ) : (
                     <>
                       <Ionicons name="eye-off-outline" size={15} color="#FCA5A5" />
-                      <Text style={styles.removeMapText}>Remove route map from Nostr</Text>
+                      <Text style={styles.removeMapText}>{REMOVE_MAP_LABEL}</Text>
                     </>
                   )}
                 </TouchableOpacity>

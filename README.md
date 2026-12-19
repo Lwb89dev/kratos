@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.2.0-8B5CF6.svg" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/Version-0.2.1-8B5CF6.svg" alt="Version 0.2.1" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8B5CF6.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Android-100%25%20AOSP-22C55E.svg" alt="100% AOSP" />
   <img src="https://img.shields.io/badge/Google%20Play%20Services-ZERO-EF4444.svg" alt="Zero GMS" />

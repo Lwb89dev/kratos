@@ -66,10 +66,28 @@ export interface WeeklyLeaderboard {
 
 const CACHE_KEY = 'leaderboard:weekly';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // paint-only; refreshed on every visit
-const GRACE_MS = 600; // wait after the first relay finishes, for the others
+const GRACE_MS = 600; // wait after the first relay with data finishes, for the others
 const CAP_MS = 4000; // never wait longer than this
 const MAX_RELAY_EVENTS = 500; // hard cap against relay flood / OOM DoS
+const MAX_OWN_RELAY_EVENTS = 100; // dedicated budget for the signed-in user's own weekly runs
 const MAX_EVENT_CONTENT_BYTES = 16_384;
+
+/**
+ * Hashtag filter for weekly running leaderboard queries on relays.
+ * Deliberately excludes generic app tags like 'RUNSTR' — those match thousands
+ * of non-running events (steps, walks, cycling, strength, meditation) and would
+ * saturate MAX_RELAY_EVENTS before earlier-in-the-week runs are returned.
+ */
+export const LEADERBOARD_RUNNING_TAGS: readonly string[] = [
+  'Running',
+  'running',
+  'Run',
+  'run',
+  'Marathon',
+  'marathon',
+  'TrailRunning',
+  'trail_running',
+];
 
 function isTrustedRelayEvent(e: NDKEvent): boolean {
   if (!isValidHex64(e.id) || !isValidHex64(e.pubkey)) return false;
@@ -106,10 +124,13 @@ async function fetchFromFastestRelays(
 
   await new Promise<void>((resolve) => {
     let done = false;
+    let eoseCount = 0;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(cap);
+      if (graceTimer) clearTimeout(graceTimer);
       resolve();
     };
     const cap = setTimeout(finish, CAP_MS);
@@ -124,7 +145,18 @@ async function fetchFromFastestRelays(
         events.set(e.id, e);
         if (events.size >= maxEvents) finish();
       });
-      sub.once('eose', () => setTimeout(finish, GRACE_MS));
+      sub.once('eose', () => {
+        eoseCount += 1;
+        if (eoseCount >= subs.length) {
+          finish();
+          return;
+        }
+        // Only start the short grace timer once at least one relay returned data,
+        // so a fast empty/cold relay cannot cut off slower relays before they reply.
+        if (events.size > 0 && !graceTimer) {
+          graceTimer = setTimeout(finish, GRACE_MS);
+        }
+      });
     }
   });
   for (const sub of subs) {
@@ -201,8 +233,10 @@ export function mergeLeaderboardRuns(
 }
 
 /** This week's foot-running workouts saved on this phone, as the signed-in user. */
-async function localRunsThisWeek(weekStart: number): Promise<LeaderboardRunCandidate[]> {
-  const myHex = await AsyncStorage.getItem('@runstr:hex_pubkey');
+async function localRunsThisWeek(
+  weekStart: number,
+  myHex: string | null
+): Promise<LeaderboardRunCandidate[]> {
   if (!myHex) return [];
   const workouts = await LocalWorkoutStorageService.getAllWorkouts();
   return workouts
@@ -238,18 +272,39 @@ class NostrLeaderboardServiceClass {
       return (await this.getCached()) ?? { weekStart, boards: [] };
     }
     try {
-      const [events, localRuns] = await Promise.all([
+      const rawMyHex = await AsyncStorage.getItem('@runstr:hex_pubkey');
+      const myHex = rawMyHex ? rawMyHex.trim().toLowerCase() : null;
+      const validMyHex = myHex && isValidHex64(myHex) ? myHex : null;
+
+      const [boardEvents, ownEvents, localRuns] = await Promise.all([
         fetchFromFastestRelays({
           kinds: [1301 as NDKKind],
-          // Retrocompatible with both RUNSTR (#t Running/running/run/RUNSTR) and Kratos (Marathon/TrailRunning)
-          '#t': ['Running', 'running', 'Run', 'run', 'Marathon', 'marathon', 'TrailRunning', 'trail_running', 'RUNSTR'],
+          '#t': [...LEADERBOARD_RUNNING_TAGS],
           since: weekStart,
           limit: MAX_RELAY_EVENTS,
         }),
-        localRunsThisWeek(weekStart),
+        // Dedicated author query guarantees the signed-in user's own weekly runs
+        // (including runs published from RUNSTR or other clients) are never evicted
+        // by global relay traffic or missing #t hashtags.
+        validMyHex
+          ? fetchFromFastestRelays(
+              {
+                kinds: [1301 as NDKKind],
+                authors: [validMyHex],
+                since: weekStart,
+                limit: MAX_OWN_RELAY_EVENTS,
+              },
+              MAX_OWN_RELAY_EVENTS
+            )
+          : Promise.resolve([]),
+        localRunsThisWeek(weekStart, validMyHex ?? myHex),
       ]);
 
-      const relayRuns: LeaderboardRunCandidate[] = events
+      const uniqueEvents = new Map<string, NDKEvent>();
+      for (const e of boardEvents) uniqueEvents.set(e.id, e);
+      for (const e of ownEvents) uniqueEvents.set(e.id, e);
+
+      const relayRuns: LeaderboardRunCandidate[] = [...uniqueEvents.values()]
         .map((e) =>
           parse1301Event({ id: e.id, pubkey: e.pubkey, created_at: e.created_at ?? 0, tags: e.tags })
         )

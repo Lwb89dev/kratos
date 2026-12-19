@@ -2,8 +2,10 @@
  * removeRouteMapFromNostr - take a run's published route map back off Nostr.
  * See routeMapRemoval.ts for the three events this sends and why.
  *
- * Deletion on Nostr is a request: relays that follow NIP-09 drop the events,
- * but a relay that ignores it, or anyone who already copied the map, keeps it.
+ * Nothing here guarantees the map is gone. The tombstone is the stronger half:
+ * relays replace an addressable event with a newer one by storage rule (NIP-01).
+ * The NIP-09 deletion only asks; a relay that ignores kind 5 keeps serving the
+ * old 1301 note, and any client or indexer that already fetched either keeps it.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -54,7 +56,7 @@ export async function removeRouteMapFromNostr(workoutId: string): Promise<Remove
     const pubkey = (await signer.user()).pubkey;
     const now = Math.floor(Date.now() / 1000);
 
-    // 1. Overwrite the addressable map (best effort: the deletion below is the authoritative step)
+    // 1. Overwrite the addressable map. Stronger than the deletion (replacement is a storage\n    //    rule, not a request), but best effort: the 1301 note can only be covered by step 2.
     await signAndPublish(buildRouteMapTombstone(workoutId, now), signer, 'Route map tombstone').catch(
       (error) => console.warn('[removeRouteMap] Tombstone failed:', error)
     );

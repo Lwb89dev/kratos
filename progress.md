@@ -1,6 +1,6 @@
 # Kratos — De-Googled AOSP Multi-Sport Fitness Tracker (Fork di RUNSTR)
 
-**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.0)  
+**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.1)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
 **Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
 **Ultimo aggiornamento:** 2026-12-19
@@ -102,9 +102,11 @@
 - [x] **Private On-Device Body Profile (`BodyProfileScreen.tsx`, `LocalBodyProfileService.ts`, `bodyProfileMetrics.ts`)**: profilo biometrico cifrato solo su dispositivo (AndroidKeyStore AES-256-GCM, mai sincronizzato su Nostr/backup/BLE) per BMI, BMR, TDEE, zone FC e stima personalizzata delle calorie.
 - [x] **Rimozione post-pubblicazione mappa (NIP-09) & Amber Profile Retry**: `removeRouteMap.ts` (`kind: 33301` tombstone + `kind: 5` deletion + repost `kind: 1301` pulito), backup NIP-44 senza tracce non pubblicate e retry automatico del profilo `kind: 0` dopo login Amber.
 
+- [x] **Hotfix v0.2.1 — Arena Leaderboard & Profile Sync**: rimosso `#t RUNSTR` dalla query Arena (`LEADERBOARD_RUNNING_TAGS` solo running), aggiunta query parallela `authors: [myHex]` per garantire le proprie corse settimanali, guardia EOSE su relay vuoti, `retryProfileLoad` anche al cold-start/Bunker e propagazione immediata in `NavigationDataContext`.
+
 ---
 
-## 6. Verifica & Build (v0.1.0 Completata, v0.2.0 in preparazione)
+## 6. Verifica & Build (v0.1.0, v0.2.0, v0.2.1)
 
 - `npx tsc --noEmit`: 0 errori.
 - Jest suite Kratos (`routeGeometry`, `activities`, `kratosMultiSport1301`, `DistanceFreezeTest`): tutti verdi.

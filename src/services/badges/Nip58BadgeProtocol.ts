@@ -249,7 +249,7 @@ export function buildMilestoneShareNote1(params: {
   clientVersion?: string;
   createdAt?: number;
 }): UnsignedNostrEventDraft {
-  const { badge, validatedMeters, unitSystem = 'metric', clientVersion = '0.2.0' } = params;
+  const { badge, validatedMeters, unitSystem = 'metric', clientVersion = '0.2.1' } = params;
   const distText =
     unitSystem === 'imperial'
       ? `${(validatedMeters * 0.000621371).toFixed(1)} mi`
