@@ -55,6 +55,8 @@ export class Nostr1301ImportService {
       };
     }
     try {
+      await GlobalNDKService.getInstance();
+      await GlobalNDKService.waitForMinimumConnection(1, 5000);
       const nostrWorkouts = await this.fetchUserWorkouts(pubkey);
       const totalImported = await this.mergeIntoLocal(nostrWorkouts);
       return { success: true, totalImported };

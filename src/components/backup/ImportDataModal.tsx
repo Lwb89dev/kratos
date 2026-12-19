@@ -88,17 +88,22 @@ export const ImportDataModal: React.FC<ImportDataModalProps> = ({
       let totalSkipped = 0;
       let totalHabits = 0;
       let totalJournal = 0;
-      let nostrWorkouts = 0;
+      let phase1Succeeded = false;
+      let phase2Succeeded = false;
+      let phaseError: string | undefined;
 
       // Phase 1: Encrypted backup (if found)
       if (backup) {
         const restoreService = RestoreService.getInstance();
         const backupResult = await restoreService.importBackup(backup);
         if (backupResult.success) {
+          phase1Succeeded = true;
           totalWorkouts += backupResult.workoutsImported;
           totalSkipped += backupResult.workoutsSkipped;
           totalHabits += backupResult.habitsImported;
           totalJournal += backupResult.journalImported;
+        } else if (backupResult.error) {
+          phaseError = backupResult.error;
         }
       }
 
@@ -109,9 +114,19 @@ export const ImportDataModal: React.FC<ImportDataModalProps> = ({
         const importService = Nostr1301ImportService.getInstance();
         const nostrResult = await importService.importUserHistory(npub);
         if (nostrResult.success) {
-          nostrWorkouts = nostrResult.totalImported;
+          phase2Succeeded = true;
           totalWorkouts += nostrResult.totalImported;
+        } else if (nostrResult.error) {
+          phaseError = nostrResult.error;
         }
+      } else if (!backup) {
+        phaseError = 'Please log in before importing data';
+      }
+
+      if (!phase1Succeeded && !phase2Succeeded) {
+        setErrorMessage(phaseError || 'Import failed');
+        setState('error');
+        return;
       }
 
       const combinedResult: ImportResult = {
@@ -132,7 +147,7 @@ export const ImportDataModal: React.FC<ImportDataModalProps> = ({
       Toast.show({
         type: 'success',
         text1: 'Restore complete',
-        text2: parts.length > 0 ? `Imported ${parts.join(', ')}` : 'No new data to import',
+        text2: parts.length > 0 ? `Imported ${parts.join(', ')}` : 'All workouts are already up to date',
         position: 'top',
         visibilityTime: 3000,
       });
@@ -288,10 +303,17 @@ export const ImportDataModal: React.FC<ImportDataModalProps> = ({
 
             {/* Import Summary */}
             <View style={styles.summaryCard}>
-              {importResult && importResult.workoutsImported > 0 && (
+              {importResult && importResult.workoutsImported > 0 ? (
                 <Text style={styles.summaryText}>
                   {importResult.workoutsImported} workouts imported
                   {importResult.workoutsSkipped > 0 && ` (${importResult.workoutsSkipped} skipped)`}
+                </Text>
+              ) : (
+                <Text style={styles.summaryText}>
+                  All workouts are already up to date
+                  {importResult && importResult.workoutsSkipped > 0
+                    ? ` (${importResult.workoutsSkipped} duplicates skipped)`
+                    : ''}
                 </Text>
               )}
             </View>
@@ -319,6 +341,16 @@ export const ImportDataModal: React.FC<ImportDataModalProps> = ({
               {isLoginError ? 'Login Required' : 'Something went wrong'}
             </Text>
             <Text style={styles.errorText}>{errorMessage || 'Unknown error'}</Text>
+            {!isLoginError && (
+              <TouchableOpacity
+                style={[styles.importButton, { marginTop: 20, paddingHorizontal: 24 }]}
+                onPress={handleImport}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="cloud-download-outline" size={20} color={theme.colors.accentText} />
+                <Text style={styles.importButtonText}>Import Published Runs</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               style={styles.retryButton}
               onPress={searchForBackup}

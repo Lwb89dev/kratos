@@ -102,7 +102,7 @@
 - [x] **Private On-Device Body Profile (`BodyProfileScreen.tsx`, `LocalBodyProfileService.ts`, `bodyProfileMetrics.ts`)**: profilo biometrico cifrato solo su dispositivo (AndroidKeyStore AES-256-GCM, mai sincronizzato su Nostr/backup/BLE) per BMI, BMR, TDEE, zone FC e stima personalizzata delle calorie.
 - [x] **Rimozione post-pubblicazione mappa (NIP-09) & Amber Profile Retry**: `removeRouteMap.ts` (`kind: 33301` tombstone + `kind: 5` deletion + repost `kind: 1301` pulito), backup NIP-44 senza tracce non pubblicate e retry automatico del profilo `kind: 0` dopo login Amber.
 
-- [x] **Hotfix v0.2.1 — Arena Leaderboard & Profile Sync**: rimosso `#t RUNSTR` dalla query Arena (`LEADERBOARD_RUNNING_TAGS` solo running), aggiunta query parallela `authors: [myHex]` per garantire le proprie corse settimanali, guardia EOSE su relay vuoti, `retryProfileLoad` anche al cold-start/Bunker e propagazione immediata in `NavigationDataContext`.
+- [x] **Hotfix v0.2.1 — Arena Leaderboard, Import Data & Profile Sync**: rimosso `#t RUNSTR` dalla query Arena (`LEADERBOARD_RUNNING_TAGS` solo running), query parallela `authors: [myHex]`, guardia EOSE su relay vuoti; fix NIP-55 `nostrsigner:<payload>` + `pubKey`/`pubkey` per `nip44_encrypt`/`nip44_decrypt` in `AmberNDKSigner.ts`, fetch relay con timeout in `RestoreService.ts`, `waitForMinimumConnection` in `Nostr1301ImportService.ts`, fallback `Import Published Runs` in `ImportDataModal.tsx`; `retryProfileLoad` anche al cold-start/Bunker e propagazione immediata in `NavigationDataContext`; copy onesto *"Request route map removal"* su NIP-09.
 
 ---
 

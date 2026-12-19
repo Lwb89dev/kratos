@@ -8,7 +8,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import pako from 'pako';
 import { GlobalNDKService } from '../nostr/GlobalNDKService';
-import type { NDKEvent, NDKFilter } from '@nostr-dev-kit/ndk';
+import {
+  NDKSubscriptionCacheUsage,
+  type NDKEvent,
+  type NDKFilter,
+} from '@nostr-dev-kit/ndk';
 import type { WorkoutBackupPayload } from './BackupService';
 import { DEFAULT_BACKUP_RELAYS } from './BackupService';
 import { LocalWorkoutStorageService } from '../fitness/LocalWorkoutStorageService';
@@ -30,6 +34,44 @@ import {
   type WorkoutChunkPayload,
 } from './backupChunks';
 const AUTO_RESTORE_KEY = '@runstr:auto_restore_done';
+const BACKUP_FETCH_TIMEOUT_MS = 8000;
+
+/**
+ * Bounded relay fetch for backup events (never hangs indefinitely when a relay
+ * stalls or fails to emit EOSE).
+ */
+async function fetchEventsWithTimeout(
+  ndk: Awaited<ReturnType<typeof GlobalNDKService.getInstance>>,
+  filter: NDKFilter,
+  timeoutMs: number = BACKUP_FETCH_TIMEOUT_MS
+): Promise<Set<NDKEvent>> {
+  const results = new Map<string, NDKEvent>();
+  const sub = ndk.subscribe(filter, {
+    closeOnEose: true,
+    cacheUsage: NDKSubscriptionCacheUsage.ONLY_RELAY,
+  });
+
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      sub.removeAllListeners('event');
+      sub.removeAllListeners('eose');
+      sub.stop();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    sub.on('event', (ev: NDKEvent) => {
+      if (done) return;
+      if (ev.id) results.set(ev.id, ev);
+    });
+    sub.once('eose', finish);
+  });
+
+  return new Set(results.values());
+}
 
 /**
  * Backup metadata from event tags (before decryption)
@@ -113,6 +155,7 @@ export class RestoreService {
       // import for all Amber users.
       console.log('[RestoreService] Searching for backup...');
       const ndk = await GlobalNDKService.getInstance();
+      await GlobalNDKService.waitForMinimumConnection(1, 5000);
 
       // Filter for user's backup events
       // Request more than 1 in case some relays return truncated/corrupted events
@@ -123,8 +166,8 @@ export class RestoreService {
         limit: 5,
       };
 
-      // Fetch from relays
-      const events = await ndk.fetchEvents(filter);
+      // Fetch from relays with bounded timeout so stalled relays cannot hang Import Data
+      const events = await fetchEventsWithTimeout(ndk, filter);
 
       if (events.size === 0) {
         console.log('[RestoreService] No backup found');
@@ -173,7 +216,7 @@ export class RestoreService {
           const chunkCount = getChunkCount(event);
           if (chunkCount > 0) {
             decrypted.payload.workouts = await fetchChunkWorkouts(
-              ndk,
+              { fetchEvents: (f) => fetchEventsWithTimeout(ndk, f) },
               pubkey,
               chunkCount,
               async (chunk) => (await this.decryptBackup(chunk)).payload as unknown as WorkoutChunkPayload

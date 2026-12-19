@@ -401,19 +401,21 @@ export class AmberNDKSigner implements NDKSigner {
     console.log(`[Amber] Encrypting message via Activity Result (${intentType})`);
 
     try {
-      // Use timeout wrapper to prevent indefinite hangs
+      // Per NIP-55: nip44_encrypt carries the plaintext in the nostrsigner: URI
+      // and passes type, pubkey/pubKey, id, and current_user in Intent extras.
+      const nostrsignerUri = `nostrsigner:${value}`;
       const result = await this.startActivityWithTimeout(
         'android.intent.action.VIEW',
         {
-          data: 'nostrsigner:',
+          data: nostrsignerUri,
           extra: {
             type: intentType,
+            id: Date.now().toString(),
             pubkey: recipientPubkey,
-            plaintext: value,
+            pubKey: recipientPubkey,
             current_user: this._pubkey, // Tell Amber which account to use
           },
-        },
-        15000 // 15s timeout for user approval
+        }
       );
 
       if (result.resultCode === IntentLauncher.ResultCode.Success) {
@@ -469,19 +471,21 @@ export class AmberNDKSigner implements NDKSigner {
     console.log(`[Amber] Decrypting message via Activity Result (${intentType})`);
 
     try {
-      // Use timeout wrapper to prevent indefinite hangs
+      // Per NIP-55: nip44_decrypt carries the ciphertext in the nostrsigner: URI
+      // and passes type, pubkey/pubKey, id, and current_user in Intent extras.
+      const nostrsignerUri = `nostrsigner:${value}`;
       const result = await this.startActivityWithTimeout(
         'android.intent.action.VIEW',
         {
-          data: 'nostrsigner:',
+          data: nostrsignerUri,
           extra: {
             type: intentType,
+            id: Date.now().toString(),
             pubkey: senderPubkey,
-            ciphertext: value,
+            pubKey: senderPubkey,
             current_user: this._pubkey, // Tell Amber which account to use
           },
-        },
-        15000 // 15s timeout for user approval
+        }
       );
 
       if (result.resultCode === IntentLauncher.ResultCode.Success) {

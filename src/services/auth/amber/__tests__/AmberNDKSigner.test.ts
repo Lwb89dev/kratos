@@ -579,4 +579,68 @@ describe('AmberNDKSigner', () => {
       expect(() => signer.pubkey).toThrow(/not initialized/);
     });
   });
+
+  describe('NIP-55 NIP-44 Encrypt / Decrypt Compliance', () => {
+    test('nip44_encrypt passes plaintext in nostrsigner: URI and pubkey/pubKey/current_user/id in extras', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(mockPubkey);
+      await signer.blockUntilReady();
+
+      let capturedIntent: any;
+      (IntentLauncher.startActivityAsync as jest.Mock).mockImplementationOnce(
+        (_action, options) => {
+          capturedIntent = options;
+          return Promise.resolve({
+            resultCode: IntentLauncher.ResultCode.Success,
+            extra: { result: 'encrypted-nip44-ciphertext' },
+          });
+        }
+      );
+
+      const plaintext = 'H4sIAAAAAAAAA6tWykvMTbVSCs7PK0kFAA==';
+      const encrypted = await signer.encrypt(mockPubkey, plaintext, 'nip44');
+
+      expect(encrypted).toBe('encrypted-nip44-ciphertext');
+      expect(capturedIntent.data).toBe(`nostrsigner:${plaintext}`);
+      expect(capturedIntent.extra.type).toBe('nip44_encrypt');
+      expect(capturedIntent.extra.pubkey).toBe(mockPubkey);
+      expect(capturedIntent.extra.pubKey).toBe(mockPubkey);
+      expect(capturedIntent.extra.current_user).toBe(mockPubkey);
+      expect(capturedIntent.extra.id).toBeTruthy();
+    });
+
+    test('nip44_decrypt passes ciphertext in nostrsigner: URI and pubkey/pubKey/current_user/id in extras', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(mockPubkey);
+      await signer.blockUntilReady();
+
+      let capturedIntent: any;
+      (IntentLauncher.startActivityAsync as jest.Mock).mockImplementationOnce(
+        (_action, options) => {
+          capturedIntent = options;
+          return Promise.resolve({
+            resultCode: IntentLauncher.ResultCode.Success,
+            extra: { result: 'decrypted-base64-payload' },
+          });
+        }
+      );
+
+      const ciphertext = 'Ag' + 'A'.repeat(140);
+      const decrypted = await signer.decrypt(mockPubkey, ciphertext, 'nip44');
+
+      expect(decrypted).toBe('decrypted-base64-payload');
+      expect(capturedIntent.data).toBe(`nostrsigner:${ciphertext}`);
+      expect(capturedIntent.extra.type).toBe('nip44_decrypt');
+      expect(capturedIntent.extra.pubkey).toBe(mockPubkey);
+      expect(capturedIntent.extra.pubKey).toBe(mockPubkey);
+      expect(capturedIntent.extra.current_user).toBe(mockPubkey);
+      expect(capturedIntent.extra.id).toBeTruthy();
+    });
+
+    test('rejects legacy nip04 encrypt and decrypt schemes', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(mockPubkey);
+      await signer.blockUntilReady();
+
+      await expect(signer.encrypt(mockPubkey, 'msg', 'nip04')).rejects.toThrow(/NIP-04/i);
+      await expect(signer.decrypt(mockPubkey, 'cipher', 'nip04')).rejects.toThrow(/NIP-04/i);
+    });
+  });
 });
