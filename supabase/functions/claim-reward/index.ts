@@ -42,6 +42,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import * as secp from 'https://esm.sh/@noble/secp256k1@1.7.1'
 import { bytesToHex, hexToBytes } from 'https://esm.sh/@noble/hashes@1.3.2/utils'
 import { sha256 } from 'https://esm.sh/@noble/hashes@1.3.2/sha256'
+import { isServiceOrCronCaller } from '../_shared/auth.ts';
 
 // Constants
 const WORKOUT_REWARD_SATS = 50
@@ -674,6 +675,13 @@ serve(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
+
+  if (!isServiceOrCronCaller(req)) {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Unauthorized' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
   }
 
   try {

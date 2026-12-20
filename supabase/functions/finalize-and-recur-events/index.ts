@@ -8,6 +8,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { isServiceOrCronCaller } from '../_shared/auth.ts';
 
 // XP bonus tiers
 const XP_TIERS = [
@@ -19,6 +20,13 @@ const XP_TIERS = [
 const FINISHER_XP = 25;
 
 serve(async (req) => {
+
+  if (!isServiceOrCronCaller(req)) {
+    return new Response(
+      JSON.stringify({ error: "Unauthorized" }),
+      { status: 401, headers: { "Content-Type": "application/json" } }
+    );
+  }
   const startTime = Date.now();
   console.log('=== Finalize & Recur Events ===');
 
