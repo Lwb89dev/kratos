@@ -84,3 +84,21 @@ src/config/encryptedSecrets.ts
 
 # Local warrior badges design preview (artwork + proposal doc)
 warrior-badges-preview/
+
+# Environment files
+.env*
+!.env.example
+.encrypted-nwc.tmp
+*.swp
+*.swo
+
+# Internal audit/ops files
+docs/internal/
+memory/
+.claude/commands/
+.claude/cron/
+.claude/prompts/
+.claude/plans/
+.claude/skills/
+book/Business-Documents/
+progress.md
