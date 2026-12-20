@@ -3,6 +3,18 @@
 All notable changes to **Kratos** (`dev.spellboundfit.kratos`) are documented in this file.
 Historical entries prior to `0.1.0` preserve upstream [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) provenance.
 
+## [0.2.2] - 2026-12-20 - Custom Relays
+
+Restores the ability to use your own Nostr relays. Earlier versions never stored user relays, so after updating only the three default relays were used.
+
+### Added
+- **Custom relays (Settings → Nostr → Your relays)**: add up to 10 relays on top of the defaults (`relay.damus.io`, `nos.lol`, `relay.primal.net`), which are never replaced. Each relay shows its connection status and can be removed; changes apply immediately without restarting. Published runs and the encrypted backup also go to these relays.
+
+### Security
+- **Encrypted `wss://` only**: unencrypted `ws://` relays are refused everywhere, local network included; the Android cleartext block is unchanged.
+- **Strict URL validation (`utils/relayUrl.ts`)**: rejects credentials, query strings, fragments, whitespace, control and bidi characters, URLs over 256 characters, `0.0.0.0`, link-local / cloud-metadata `169.254.0.0/16`, multicast, IPv4-mapped IPv6 and single-label hosts. Numeric IPv4 shorthand is normalized before checking. The list is re-validated on input, on load from storage and before entering the relay pool.
+- **Full signature verification for custom relays**: every event from a user-added relay is signature-checked (NDK otherwise samples checks on relays it has come to trust).
+
 ## [0.2.1] - 2026-12-19 - Arena Leaderboard, Import Data & Profile Sync Hotfix
 
 Hotfix resolving missing weekly **Arena** entries after upgrading to `v0.2.0`, fixing broken **Import Data / Export Data** NIP-44 flows on Amber and Nostr relays, and ensuring user Nostr `kind: 0` profiles load and propagate reliably on startup and login.

@@ -1,8 +1,8 @@
 /**
  * NostrPostingSection - "Nostr" settings accordion.
  *
- * One control: auto-publish each finished run as a kind 1301 note (default
- * on). Runs are always saved on this device regardless.
+ * Auto-publish each finished run as a kind 1301 note (default on; runs are
+ * always saved on this device regardless), and the user's extra relays.
  *
  * Self-contained: reads/writes NostrPostingPreferencesService directly.
  */
@@ -13,6 +13,7 @@ import { ThemedSwitch } from '../ui/ThemedSwitch';
 import { Card } from '../ui/Card';
 import { SettingsAccordion } from '../ui/SettingsAccordion';
 import { SettingItem } from './SettingItem';
+import { CustomRelaysCard } from './CustomRelaysCard';
 import { settingsStyles as styles } from '../../screens/settingsStyles';
 import { NostrPostingPreferencesService } from '../../services/activity/NostrPostingPreferencesService';
 
@@ -41,6 +42,7 @@ export const NostrPostingSection: React.FC = () => {
               <ThemedSwitch value={autoPost} onValueChange={onToggleAutoPost} />
             }
           />
+          <CustomRelaysCard />
         </Card>
       </SettingsAccordion>
     </View>

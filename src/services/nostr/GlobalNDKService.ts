@@ -14,9 +14,11 @@
  * ```
  */
 
-import NDK from '@nostr-dev-kit/ndk';
+import NDK, { NDKRelay, normalizeRelayUrl } from '@nostr-dev-kit/ndk';
 import { AppStateManager } from '../core/AppStateManager';
 import { NostrFetchLogger } from '../../utils/NostrFetchLogger';
+import { loadCustomRelays } from './customRelayStore';
+import { sanitizeRelayList } from '../../utils/relayUrl';
 
 export class GlobalNDKService {
   private static instance: NDK | null = null;
@@ -52,6 +54,11 @@ export class GlobalNDKService {
   // Used by UnifiedWorkoutCache to temporarily stop WebSocket activity
   // and allow React's macrotask queue to unblock
   private static isRelayPauseActive: boolean = false;
+
+  // User-added relays currently in the pool (NDK-normalized URL -> as stored).
+  // Events from these relays always get their signature verified.
+  private static customRelayUrls = new Map<string, string>();
+  private static customRelaySync: Promise<void> = Promise.resolve();
 
   /**
    * Default relay configuration
@@ -110,10 +117,16 @@ export class GlobalNDKService {
     console.log('🚀 GlobalNDK: Creating instant degraded instance...');
 
     const degradedNDK = new NDK({
-      explicitRelayUrls: this.DEFAULT_RELAYS,
+      explicitRelayUrls: [...this.DEFAULT_RELAYS],
       autoConnectUserRelays: false,
       // autoFetchUserMutelist removed - not in current NDK type definitions
       enableOutboxModel: false, // Prevent NDK from connecting to relays discovered via NIP-65
+      // NDK samples signature checks on relays it has come to trust; user-added
+      // relays are verified on every event.
+      validationRatioFn: (relay, validated, nonValidated) =>
+        this.customRelayUrls.has(relay.url)
+          ? 1
+          : NDKRelay.defaultValidationRatioUpdateFn(relay, validated, nonValidated),
     });
 
     this.instance = degradedNDK;
@@ -153,6 +166,9 @@ export class GlobalNDKService {
         NostrFetchLogger.end('GlobalNDK.connectInBackground', 0, 'no instance');
         return;
       }
+
+      // Add the user's custom relays before connecting so connect() opens them too
+      await this.applyCustomRelays(undefined, false);
 
       // Attempt connection with 10s timeout
       await this.instance.connect(10000);
@@ -443,6 +459,66 @@ export class GlobalNDKService {
     console.log('✅ GlobalNDK: Keepalive restarted successfully');
   }
 
+  /** The built-in relays (custom relays are added on top, never replace these). */
+  static getDefaultRelays(): readonly string[] {
+    return this.DEFAULT_RELAYS;
+  }
+
+  /**
+   * Bring the pool's custom relays in line with `urls` (or the stored list).
+   * Every URL is re-validated here; defaults are never removed. Serialized so
+   * a Settings change and a background connect cannot interleave.
+   */
+  static applyCustomRelays(urls?: string[], connect = true): Promise<void> {
+    const run = async () => {
+      const wanted = sanitizeRelayList(urls ?? (await loadCustomRelays()));
+      const ndk = this.instance;
+      if (!ndk) return;
+
+      const defaultKeys = new Set(this.DEFAULT_RELAYS.map(normalizeRelayUrl));
+      const wantedByKey = new Map<string, string>();
+      for (const url of wanted) {
+        const key = normalizeRelayUrl(url);
+        if (!defaultKeys.has(key)) wantedByKey.set(key, url);
+      }
+
+      for (const key of Array.from(this.customRelayUrls.keys())) {
+        if (wantedByKey.has(key)) continue;
+        ndk.pool.removeRelay(key);
+        // Edit in place: the explicitRelayUrls setter would rebuild the whole pool
+        const explicit = ndk.explicitRelayUrls;
+        const idx = explicit.indexOf(key);
+        if (idx !== -1) explicit.splice(idx, 1);
+        this.customRelayUrls.delete(key);
+        console.log(`➖ GlobalNDK: Removed custom relay ${key}`);
+      }
+
+      for (const [key, url] of wantedByKey) {
+        if (this.customRelayUrls.has(key) || ndk.pool.relays.has(key)) continue;
+        // Register first so validationRatioFn sees it as custom from the first event
+        this.customRelayUrls.set(key, url);
+        try {
+          ndk.addExplicitRelay(url, undefined, connect && AppStateManager.canDoNetworkOps());
+          console.log(`➕ GlobalNDK: Added custom relay ${key}`);
+        } catch (error) {
+          this.customRelayUrls.delete(key);
+          console.warn(`⚠️ GlobalNDK: Could not add custom relay ${key}:`, error);
+        }
+      }
+    };
+    this.customRelaySync = this.customRelaySync.then(run, run);
+    return this.customRelaySync;
+  }
+
+  /** Connection state of each custom relay in the pool, for the Settings list. */
+  static getCustomRelayStatus(): Record<string, boolean> {
+    const out: Record<string, boolean> = {};
+    for (const [key, url] of this.customRelayUrls) {
+      out[url] = !!this.instance?.pool.relays.get(key)?.connected;
+    }
+    return out;
+  }
+
   /**
    * Initialize NDK with default configuration
    */
@@ -650,6 +726,7 @@ export class GlobalNDKService {
     }
 
     this.instance = null;
+    this.customRelayUrls.clear();
     this.isInitialized = false;
     this.initPromise = null;
     this.isMonitoringConnections = false;

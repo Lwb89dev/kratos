@@ -129,8 +129,8 @@ android {
         applicationId 'dev.spellboundfit.kratos'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "0.2.1"
+        versionCode 4
+        versionName "0.2.2"
     }
     signingConfigs {
         debug {

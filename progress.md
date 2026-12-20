@@ -1,9 +1,9 @@
 # Kratos — De-Googled AOSP Multi-Sport Fitness Tracker (Fork di RUNSTR)
 
-**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.1)  
+**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.2)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
 **Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
-**Ultimo aggiornamento:** 2026-12-19
+**Ultimo aggiornamento:** 2026-12-20
 
 ---
 
@@ -103,6 +103,7 @@
 - [x] **Rimozione post-pubblicazione mappa (NIP-09) & Amber Profile Retry**: `removeRouteMap.ts` (`kind: 33301` tombstone + `kind: 5` deletion + repost `kind: 1301` pulito), backup NIP-44 senza tracce non pubblicate e retry automatico del profilo `kind: 0` dopo login Amber.
 
 - [x] **Hotfix v0.2.1 — Arena Leaderboard, Import Data & Profile Sync**: rimosso `#t RUNSTR` dalla query Arena (`LEADERBOARD_RUNNING_TAGS` solo running), query parallela `authors: [myHex]`, guardia EOSE su relay vuoti; fix NIP-55 `nostrsigner:<payload>` + `pubKey`/`pubkey` per `nip44_encrypt`/`nip44_decrypt` in `AmberNDKSigner.ts`, fetch relay con timeout in `RestoreService.ts`, `waitForMinimumConnection` in `Nostr1301ImportService.ts`, fallback `Import Published Runs` in `ImportDataModal.tsx`; `retryProfileLoad` anche al cold-start/Bunker e propagazione immediata in `NavigationDataContext`; copy onesto *"Request route map removal"* su NIP-09.
+- [x] **v0.2.2 — Relay personalizzati**: Impostazioni → Nostr → "Your relays" (max 10, in aggiunta ai default), solo `wss://` (nessun `ws://`, nemmeno in LAN), validazione URL anti-SSRF ripetuta su input/caricamento/pool e verifica firma su ogni evento dai relay utente.
 
 ---
 
