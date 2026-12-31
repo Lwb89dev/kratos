@@ -3,9 +3,9 @@ import './src/utils/applyGlobalPolyfills';
 
 // SECURITY HARDENING:
 // 1. Encrypt 100% of AsyncStorage keys/values at rest with AndroidKeyStore AES-256-GCM
-//    before any application module reads or writes storage.
-import { installEncryptedAsyncStorage } from './src/services/native/EncryptedAsyncStorageBridge';
-installEncryptedAsyncStorage();
+//    before any application module reads or writes storage. It must stay an import:
+//    a call here would run only after ./src/App has loaded.
+import './src/utils/installEncryptedStorage';
 
 // 2. Neutralize verbose production logging & scrub sensitive tokens from logcat
 import { scrubSensitiveLogString } from './src/utils/security';
