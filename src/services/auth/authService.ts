@@ -116,6 +116,7 @@ export class AuthService {
         '@runstr:hex_pubkey',
         '@runstr:tx_history',
         '@runstr:last_sync',
+        '@kratos:pending_rebroadcast', // signed notes of the account that leaves
         '@runstr:onboarding_completed',
       ]);
 

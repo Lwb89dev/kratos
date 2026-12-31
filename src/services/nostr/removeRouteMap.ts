@@ -17,6 +17,7 @@ import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
 import WorkoutStatusTracker from '../fitness/WorkoutStatusTracker';
 import workoutPublishingService from './workoutPublishingService';
+import { relayRebroadcast } from './relayRebroadcast';
 import { AutoBackupService } from '../backup/AutoBackupService';
 import {
   buildRouteMapDeletion,
@@ -34,7 +35,12 @@ export type RemoveRouteMapResult =
   | { status: 'noSigner' }
   | { status: 'notFound' };
 
-async function signAndPublish(draft: UnsignedEventDraft, signer: NDKSigner, label: string): Promise<number> {
+async function signAndPublish(
+  workoutId: string,
+  draft: UnsignedEventDraft,
+  signer: NDKSigner,
+  label: string
+): Promise<number> {
   const ndk = await GlobalNDKService.getInstance();
   const event = new NDKEvent(ndk);
   event.kind = draft.kind;
@@ -43,6 +49,8 @@ async function signAndPublish(draft: UnsignedEventDraft, signer: NDKSigner, labe
   event.created_at = draft.createdAt;
   await withTimeout(event.sign(signer), NOSTR_TIMEOUTS.SIGN_AMBER, `${label} signing`);
   const relays = await withTimeout(event.publish(), NOSTR_TIMEOUTS.PUBLISH, `${label} publishing`);
+  // A relay that is down now may still hold the map: it gets the removal when it is back
+  await relayRebroadcast.record(workoutId, event, relays, [...(ndk.pool?.relays?.keys() ?? [])], true);
   return relays?.size ?? 0;
 }
 
@@ -56,8 +64,12 @@ export async function removeRouteMapFromNostr(workoutId: string): Promise<Remove
     const pubkey = (await signer.user()).pubkey;
     const now = Math.floor(Date.now() / 1000);
 
-    // 1. Overwrite the addressable map. Stronger than the deletion (replacement is a storage\n    //    rule, not a request), but best effort: the 1301 note can only be covered by step 2.
-    await signAndPublish(buildRouteMapTombstone(workoutId, now), signer, 'Route map tombstone').catch(
+    // 0. Stop offering the map to relays that do not have it yet
+    await relayRebroadcast.cancel(workoutId);
+
+    // 1. Overwrite the addressable map. Stronger than the deletion (replacement is a storage
+    //    rule, not a request), but best effort: the 1301 note can only be covered by step 2.
+    await signAndPublish(workoutId, buildRouteMapTombstone(workoutId, now), signer, 'Route map tombstone').catch(
       (error) => console.warn('[removeRouteMap] Tombstone failed:', error)
     );
 
@@ -68,7 +80,7 @@ export async function removeRouteMapFromNostr(workoutId: string): Promise<Remove
       { kind1301EventId: local.nostrEventId, routeEventId: local.routeNostrEventId },
       now
     );
-    if ((await signAndPublish(deletion, signer, 'Route map deletion')) === 0) {
+    if ((await signAndPublish(workoutId, deletion, signer, 'Route map deletion')) === 0) {
       return { status: 'failed' };
     }
     await LocalWorkoutStorageService.updateWorkoutFields(workoutId, {

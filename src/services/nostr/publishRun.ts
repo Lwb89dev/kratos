@@ -11,11 +11,21 @@ import type { PublishableWorkout } from './workoutPublishingService';
 import { UnifiedSigningService } from '../auth/UnifiedSigningService';
 import WorkoutStatusTracker from '../fitness/WorkoutStatusTracker';
 import LocalWorkoutStorageService from '../fitness/LocalWorkoutStorageService';
+import type { RelayDelivery } from './relayRebroadcast';
 
 export type PublishRunResult =
-  | { status: 'published'; eventId?: string; routeEventId?: string }
+  | { status: 'published'; eventId?: string; routeEventId?: string; delivery?: RelayDelivery }
   | { status: 'failed' }
   | { status: 'noSigner' };
+
+/** Says where a published workout is, and where it can be seen. */
+export function describeDelivery(delivery?: RelayDelivery): string {
+  const reach =
+    delivery && delivery.accepted < delivery.total
+      ? `${delivery.accepted} of ${delivery.total} relays have it; Kratos keeps offering it to the others. `
+      : '';
+  return `${reach}Fitness apps show workout notes (kind 1301); social feeds usually don't.`;
+}
 
 /** Never throws: a failed publish leaves the run saved on this device. */
 export async function publishRun(workout: PublishableWorkout): Promise<PublishRunResult> {
@@ -35,7 +45,12 @@ export async function publishRun(workout: PublishableWorkout): Promise<PublishRu
         workout.includeRouteMap === true
       ).catch(() => {});
     }
-    return { status: 'published', eventId: result.eventId, routeEventId: result.routeEventId };
+    return {
+      status: 'published',
+      eventId: result.eventId,
+      routeEventId: result.routeEventId,
+      delivery: result.delivery,
+    };
   } catch (error) {
     console.warn('[publishRun] Publish failed:', error);
     return { status: 'failed' };

@@ -8,6 +8,7 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import type { Split } from '../../services/activity/SplitTrackingService';
+import { splitMilestone } from '../../utils/splitDistance';
 import { activityMetricsService } from '../../services/activity/ActivityMetricsService';
 
 interface SummarySplitsProps {
@@ -42,7 +43,7 @@ export const SummarySplits: React.FC<SummarySplitsProps> = ({ splits, isMetric }
         {splits.map((split) => (
           <View key={split.number} style={styles.row}>
             <Text style={styles.number}>
-              {split.number}
+              {splitMilestone(split, isMetric)}
               {isMetric ? 'K' : 'M'}
             </Text>
             <View style={styles.middle}>

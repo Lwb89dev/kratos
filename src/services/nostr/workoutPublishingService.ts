@@ -13,6 +13,7 @@ import type { NDKSigner } from '@nostr-dev-kit/ndk';
 import Constants from 'expo-constants';
 import { withTimeout, NOSTR_TIMEOUTS } from '../../utils/nostrTimeout';
 import { securityRateLimiter } from '../../utils/security';
+import { relayRebroadcast, type RelayDelivery } from './relayRebroadcast';
 import {
   buildRouteMapEvent33301,
   buildRun1301,
@@ -25,7 +26,14 @@ export interface WorkoutPublishResult {
   success: boolean;
   eventId?: string;
   routeEventId?: string;
+  /** How many relays took the workout note; the others are tried again later */
+  delivery?: RelayDelivery;
 }
+
+/** Longest wait for one relay (NDK's own 2.5 s is short for a phone reconnecting outdoors). */
+const RELAY_TIMEOUT_MS = 6000;
+
+const poolUrls = (ndk: any): string[] => [...(ndk?.pool?.relays?.keys?.() ?? [])];
 
 export class WorkoutPublishingService {
   private static instance: WorkoutPublishingService;
@@ -48,7 +56,10 @@ export class WorkoutPublishingService {
       console.warn('[WorkoutPublishing] Rate limit reached — wait before publishing again');
       return { success: false };
     }
-    const eventId = await this.publishWorkout1301(workout, signer);
+    let delivery: RelayDelivery | undefined;
+    const eventId = await this.publishWorkout1301(workout, signer, (d) => {
+      delivery = d;
+    });
     if (!eventId) {
       return { success: false };
     }
@@ -58,17 +69,18 @@ export class WorkoutPublishingService {
       routeEventId = (await this.publishRouteMap33301(workout, eventId, signer)) || undefined;
     }
 
-    return { success: true, eventId, routeEventId };
+    return { success: true, eventId, routeEventId, delivery };
   }
 
   /** @returns the published kind 1301 event id, or null on failure (never throws). */
   async publishWorkout1301(
     workout: PublishableWorkout,
-    signer: NDKSigner
+    signer: NDKSigner,
+    onDelivery?: (delivery: RelayDelivery) => void
   ): Promise<string | null> {
     try {
       const ndk = await GlobalNDKService.getInstance();
-      const version = Constants.expoConfig?.version || '0.2.1';
+      const version = Constants.expoConfig?.version || '0.3.0';
       const { tags, content, createdAt } = buildRun1301(workout, version);
 
       const ndkEvent = new NDKEvent(ndk);
@@ -89,7 +101,7 @@ export class WorkoutPublishingService {
       }
 
       const published = await withTimeout(
-        ndkEvent.publish(),
+        ndkEvent.publish(undefined, RELAY_TIMEOUT_MS),
         NOSTR_TIMEOUTS.PUBLISH,
         'Workout 1301 publishing'
       );
@@ -98,6 +110,8 @@ export class WorkoutPublishingService {
         throw new Error('Published 1301 to 0 relays — no relay connections');
       }
 
+      const delivery = await relayRebroadcast.record(workout.id, ndkEvent, published, poolUrls(ndk));
+      onDelivery?.(delivery);
       console.log(`📡 Published kind 1301 to ${relayCount} relay(s): ${ndkEvent.id}`);
       return ndkEvent.id || null;
     } catch (error) {
@@ -116,7 +130,7 @@ export class WorkoutPublishingService {
     signer: NDKSigner
   ): Promise<string | null> {
     try {
-      const version = Constants.expoConfig?.version || '0.2.1';
+      const version = Constants.expoConfig?.version || '0.3.0';
       const built = buildRouteMapEvent33301(workout, kind1301EventId, version);
       if (!built) return null;
 
@@ -134,12 +148,13 @@ export class WorkoutPublishingService {
       );
 
       const published = await withTimeout(
-        ndkEvent.publish(),
+        ndkEvent.publish(undefined, RELAY_TIMEOUT_MS),
         NOSTR_TIMEOUTS.PUBLISH,
         'Route map 33301 publishing'
       );
       const relayCount = published?.size ?? 0;
       if (relayCount > 0) {
+        await relayRebroadcast.record(workout.id, ndkEvent, published, poolUrls(ndk));
         console.log(`🗺️ Published kind 33301 route map to ${relayCount} relay(s): ${ndkEvent.id}`);
         return ndkEvent.id || null;
       }

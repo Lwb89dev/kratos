@@ -432,6 +432,14 @@ const AppContent: React.FC<AppContentProps> = ({ onPermissionComplete }) => {
       if (isActive) {
         console.log('[App] App foregrounded - running foreground tasks...');
 
+        // Offer published workouts to the relays that missed them
+        try {
+          const { relayRebroadcast } = require('./services/nostr/relayRebroadcast');
+          relayRebroadcast.flush();
+        } catch (error) {
+          console.warn('[App] Relay rebroadcast failed:', error);
+        }
+
         // Fire any pending backup (Amber users deferred from background)
         try {
           const { AutoBackupService } = require('./services/backup/AutoBackupService');
@@ -450,7 +458,18 @@ const AppContent: React.FC<AppContentProps> = ({ onPermissionComplete }) => {
       }
     });
 
+    // The app starts in the foreground: no state change tells us, so look once now
+    const firstRound = setTimeout(() => {
+      try {
+        const { relayRebroadcast } = require('./services/nostr/relayRebroadcast');
+        relayRebroadcast.flush();
+      } catch (error) {
+        console.warn('[App] Relay rebroadcast failed:', error);
+      }
+    }, 15_000);
+
     return () => {
+      clearTimeout(firstRound);
       console.log('[App] Unregistering foreground handlers');
       unsubscribe();
     };

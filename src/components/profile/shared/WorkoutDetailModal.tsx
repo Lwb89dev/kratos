@@ -21,6 +21,7 @@ import { formatSpeedValue, getActivityConfig } from '../../../config/activities'
 import { Kratos2DMap } from '../../map/Kratos2DMap';
 import { ElevationProfileChart } from '../../map/ElevationProfileChart';
 import { TERRAIN_CATALOG } from '../../../utils/routeGeometry';
+import { splitMilestone } from '../../../utils/splitDistance';
 
 interface WorkoutDetailModalProps {
   visible: boolean;
@@ -249,7 +250,7 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
                         ]}
                       >
                         <Text style={[styles.splitsRowText, styles.kmColumn]}>
-                          {splitNumber}
+                          {splitMilestone({ number: splitNumber, distanceKm: split.distanceKm }, isMetric)}
                         </Text>
                         <Text style={[styles.splitsRowText, styles.timeColumn]}>
                           {formatDuration(split.elapsedTime || 0)}

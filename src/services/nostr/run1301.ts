@@ -17,6 +17,7 @@
 
 import type { Workout } from '../../types/workout';
 import type { Split } from '../activity/SplitTrackingService';
+import { splitMilestone } from '../../utils/splitDistance';
 import { getActivityConfig } from '../../config/activities';
 import {
   applyRoutePrivacyZone,
@@ -168,14 +169,18 @@ function buildTags(workout: PublishableWorkout, clientVersion: string): string[]
 
   const splits = workout.splits ?? [];
   if (splits.length > 0) {
-    for (const s of splits) tags.push(['split', s.number.toString(), formatDurationHHMMSS(s.elapsedTime)]);
-    for (const s of splits) tags.push(['split_pace', s.number.toString(), Math.round(s.splitTime).toString()]);
-    const avgPerKm = splits.reduce((sum, s) => sum + s.splitTime, 0) / splits.length;
-    tags.push(
-      imperial
-        ? ['avg_pace', formatPaceMMSS(avgPerKm * 1.60934), 'min/mi']
-        : ['avg_pace', formatPaceMMSS(avgPerKm), 'min/km']
-    );
+    // Splits are named by their distance: the first of a ride (every 5 km) is "5", not "1"
+    const marks = splits.map((s) => splitMilestone(s, !imperial));
+    splits.forEach((s, i) => tags.push(['split', marks[i].toString(), formatDurationHHMMSS(s.elapsedTime)]));
+    splits.forEach((s, i) => {
+      const units = Math.max(1, marks[i] - (i > 0 ? marks[i - 1] : 0));
+      tags.push(['split_pace', marks[i].toString(), Math.round(s.splitTime / units).toString()]);
+    });
+  }
+  // Pace of the whole workout, not of its complete splits only
+  if (splits.length > 0 && workout.distance && workout.distance > 0 && workout.duration > 0) {
+    const perUnit = workout.duration / (workout.distance / (imperial ? 1609.34 : 1000));
+    tags.push(['avg_pace', formatPaceMMSS(perUnit), imperial ? 'min/mi' : 'min/km']);
   }
 
   if (workout.speed && workout.speed > 0) {

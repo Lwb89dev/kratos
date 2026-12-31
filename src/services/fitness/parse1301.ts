@@ -293,14 +293,18 @@ function parseTags(event: Raw1301Event): NostrWorkout {
   // Sort splits first so out-of-order relay tags never corrupt splitTime deltas
   splits.sort((a, b) => a.number - b.number);
   let prevElapsed = 0;
+  let prevNumber = 0;
   for (const split of splits) {
     split.splitTime = Math.max(0, split.elapsedTime - prevElapsed);
+    // Rides are split every 5 km: number is the distance, so a split may span several
+    const units = Math.max(1, split.number - prevNumber);
     prevElapsed = split.elapsedTime;
+    prevNumber = split.number;
     const mappedPace = splitPaces.get(split.number);
     if (mappedPace) {
       split.pace = mappedPace;
     } else if (split.splitTime > 0) {
-      split.pace = split.splitTime;
+      split.pace = split.splitTime / units;
     }
   }
 

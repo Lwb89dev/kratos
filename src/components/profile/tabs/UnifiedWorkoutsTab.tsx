@@ -30,7 +30,8 @@ import type { Workout } from '../../../types/workout';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import WorkoutStatusTracker from '../../../services/fitness/WorkoutStatusTracker';
-import { publishRun } from '../../../services/nostr/publishRun';
+import { describeDelivery, publishRun } from '../../../services/nostr/publishRun';
+import { relayRebroadcast } from '../../../services/nostr/relayRebroadcast';
 import { removeRouteMapFromNostr } from '../../../services/nostr/removeRouteMap';
 import { mapMayBeOnNostr } from '../../../services/nostr/routeMapRemoval';
 import { REMOVE_MAP_CONFIRM, REMOVE_MAP_LABEL, showRemoveMapResult } from '../../activity/routeMapRemovalUi';
@@ -235,6 +236,12 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
     setPreviewWorkout(null);
     if (result.status === 'published') {
       setPostedIds((prev) => new Set(prev).add(workout.id));
+      Toast.show({
+        type: 'success',
+        text1: 'Published to Nostr',
+        text2: describeDelivery(result.delivery),
+        visibilityTime: 7000,
+      });
     } else {
       Toast.show({
         type: 'error',
@@ -274,6 +281,7 @@ export const UnifiedWorkoutsTab: React.FC<UnifiedWorkoutsTabProps> = ({
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: async () => {
           try {
+            await relayRebroadcast.cancel(workoutId);
             await localWorkoutStorage.deleteWorkout(workoutId);
             await loadLocalWorkouts();
           } catch (error) { console.error('[UnifiedWorkouts] Delete failed:', error); }

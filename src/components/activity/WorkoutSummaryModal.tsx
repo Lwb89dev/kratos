@@ -33,7 +33,8 @@ import type { PublishableWorkout } from '../../services/nostr/workoutPublishingS
 import type { Split } from '../../services/activity/SplitTrackingService';
 import TTSAnnouncementService from '../../services/activity/TTSAnnouncementService';
 import { activityMetricsService } from '../../services/activity/ActivityMetricsService';
-import { publishRun } from '../../services/nostr/publishRun';
+import { describeDelivery, publishRun } from '../../services/nostr/publishRun';
+import type { RelayDelivery } from '../../services/nostr/relayRebroadcast';
 import WorkoutStatusTracker from '../../services/fitness/WorkoutStatusTracker';
 import LocalWorkoutStorageService from '../../services/fitness/LocalWorkoutStorageService';
 import { PostingErrorBoundary } from '../ui/PostingErrorBoundary';
@@ -107,6 +108,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   );
   const [publishState, setPublishState] = useState<PublishState>('ready');
   const [publishedWithMap, setPublishedWithMap] = useState<boolean>(false);
+  const [delivery, setDelivery] = useState<RelayDelivery | undefined>();
   const [isMapDragging, setIsMapDragging] = useState<boolean>(false);
   const [newlyUnlockedBadges, setNewlyUnlockedBadges] = useState<WarriorBadgeDefinition[]>([]);
   const [removingMap, setRemovingMap] = useState<boolean>(false);
@@ -194,6 +196,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
     const result = await publishRun(await createPublishableWorkout(workoutId));
     if (result.status === 'published') {
       setPublishedWithMap(shareMap);
+      setDelivery(result.delivery);
       setPublishState('published');
       setShowPublishPreview(false);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -528,6 +531,10 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
                 </TouchableOpacity>
               )}
 
+              {publishState === 'published' && (
+                <Text style={styles.deliveryHint}>{describeDelivery(delivery)}</Text>
+              )}
+
               {/* Undo a map shared by mistake */}
               {publishState === 'published' && publishedWithMap && (
                 <TouchableOpacity
@@ -842,6 +849,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FCA5A5',
+  },
+  deliveryHint: {
+    marginTop: 8,
+    fontSize: 12,
+    color: theme.colors.textMuted,
+    textAlign: 'center',
   },
   errorHint: {
     marginTop: 8,
