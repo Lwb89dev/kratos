@@ -3,6 +3,23 @@
 All notable changes to **Kratos** (`dev.spellboundfit.kratos`) are documented in this file.
 Historical entries prior to `0.1.0` preserve upstream [RUNSTR](https://github.com/RUNSTR-LLC/RUNSTR) provenance.
 
+## [0.3.0] - 2026-12-31 - Published Means Published
+
+Follows a ride that reached one relay out of three while the app only said "On Nostr".
+
+### Added
+- **Delivery to every relay (`relayRebroadcast.ts`)**: when only some relays take a published workout, Kratos keeps the signed note and offers it to the others when the app starts or comes back to the foreground, for up to 7 days. It only repeats notes you already signed and that are already public. Asking for the removal of a route map, deleting the run or signing out stops it; a removal request is repeated in the same way.
+- **Where a workout went**: after publishing, the app says how many relays have the note, and that workout notes (`kind: 1301`) show up in fitness apps rather than in social feeds.
+- **Watch app 1.1.0**: running, walking and hiking show the average pace on the first page; cycling and skiing keep the average speed. The other figure is on the second page. The app's directory now holds everything needed to build it, as the SpellboundOS catalogue asks.
+
+### Fixed
+- **Pace and splits of published rides (`run1301.ts`)**: cycling is split every 5 km, but the note numbered the splits 1, 2, 3 and took each for one kilometre, so a ride at 12.7 km/h was published as 21:37 min/km. Splits are now named by their distance (5, 10, 15) and `avg_pace` is the time divided by the distance. Notes already published keep their old figures.
+- **Split numbers in the app**: the summary and the workout details show kilometre 5 and 10 instead of 1 and 2.
+- **Longer wait for slow relays**: 6 s instead of 2.5 s for each publish.
+
+### Security
+- **Storage encryption is installed before the app loads (`installEncryptedStorage.ts`)**: it was installed after all services had been created, so what they read or wrote while loading bypassed it. This also caused `Failed to load profile cache` at startup.
+
 ## [0.2.2] - 2026-12-20 - Custom Relays
 
 Restores the ability to use your own Nostr relays. Earlier versions never stored user relays, so after updating only the three default relays were used.

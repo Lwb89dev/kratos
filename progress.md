@@ -1,9 +1,9 @@
 # Kratos — De-Googled AOSP Multi-Sport Fitness Tracker (Fork di RUNSTR)
 
-**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.2.2)  
+**Identità:** `Kratos` (`dev.spellboundfit.kratos`, v0.3.0)  
 **Base upstream:** `https://github.com/RUNSTR-LLC/RUNSTR.git` (`main` @ `e15543d7`, MIT License preservata in `LICENSE`)  
 **Componenti portati / adattati da:** [Roadstr](https://github.com/roadstrapp/roadstr-app) (`roadstrapp/roadstr-app`, MIT License)  
-**Ultimo aggiornamento:** 2026-12-20
+**Ultimo aggiornamento:** 2026-12-31
 
 ---
 
@@ -104,6 +104,7 @@
 
 - [x] **Hotfix v0.2.1 — Arena Leaderboard, Import Data & Profile Sync**: rimosso `#t RUNSTR` dalla query Arena (`LEADERBOARD_RUNNING_TAGS` solo running), query parallela `authors: [myHex]`, guardia EOSE su relay vuoti; fix NIP-55 `nostrsigner:<payload>` + `pubKey`/`pubkey` per `nip44_encrypt`/`nip44_decrypt` in `AmberNDKSigner.ts`, fetch relay con timeout in `RestoreService.ts`, `waitForMinimumConnection` in `Nostr1301ImportService.ts`, fallback `Import Published Runs` in `ImportDataModal.tsx`; `retryProfileLoad` anche al cold-start/Bunker e propagazione immediata in `NavigationDataContext`; copy onesto *"Request route map removal"* su NIP-09.
 - [x] **v0.2.2 — Relay personalizzati**: Impostazioni → Nostr → "Your relays" (max 10, in aggiunta ai default), solo `wss://` (nessun `ws://`, nemmeno in LAN), validazione URL anti-SSRF ripetuta su input/caricamento/pool e verifica firma su ogni evento dai relay utente.
+- [x] **v0.3.0 — Consegna ai relay, split per distanza, app watch 1.1.0**: un allenamento preso solo da alcuni relay viene riproposto agli altri (`relayRebroadcast.ts`, solo eventi già firmati e già pubblici, max 30 voci / 7 giorni / 40 tentativi) e l'app dice quanti relay lo hanno; split e `avg_pace` del `kind: 1301` corretti per gli sport con split ogni 5 km; cifratura di AsyncStorage installata prima del caricamento dell'app (`installEncryptedStorage.ts`); app watch con passo medio per gli sport a piedi e `spellbound.h` nella sua cartella, come chiede lo store.
 
 ---
 
