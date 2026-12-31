@@ -131,6 +131,16 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 5
         versionName "0.3.0"
+
+        // React Native's C++ asserts keep the full path of their source file: without this
+        // the APK names the home directory of whoever built it.
+        externalNativeBuild {
+            cmake {
+                def neutral = "-ffile-prefix-map=${System.getProperty('user.home')}=/build"
+                cFlags neutral
+                cppFlags neutral
+            }
+        }
     }
     signingConfigs {
         debug {

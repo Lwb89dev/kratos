@@ -19,6 +19,7 @@ Follows a ride that reached one relay out of three while the app only said "On N
 
 ### Security
 - **Storage encryption is installed before the app loads (`installEncryptedStorage.ts`)**: it was installed after all services had been created, so what they read or wrote while loading bypassed it. This also caused `Failed to load profile cache` at startup.
+- **The APK no longer contains build paths**: React Native's C++ asserts carried the home directory of the build machine into the native libraries.
 
 ## [0.2.2] - 2026-12-20 - Custom Relays
 
