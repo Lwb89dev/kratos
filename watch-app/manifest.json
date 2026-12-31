@@ -4,7 +4,7 @@
   "names": {
     "it": "Kratos"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "permissions": ["vibrate", "stay_lit", "heart_rate", "workout_link"],
   "license": "MIT"

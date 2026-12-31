@@ -122,6 +122,18 @@ static void fmt_pace(char *out, u32 pace_sec_km, i32 imperial) {
   append_2d(out, p, s);
 }
 
+/* Sports on foot are told by their pace, the others by their speed. */
+static i32 on_foot(u32 sport) {
+  return sport == SB_SPORT_RUNNING || sport == SB_SPORT_MARATHON || sport == SB_SPORT_TRAIL ||
+         sport == SB_SPORT_HIKING || sport == SB_SPORT_WALKING;
+}
+
+/* Average speed in the wearer's unit. */
+static void fmt_avg_speed(char *out, i32 imperial) {
+  fmt_dec1(out, imperial ? (u32)(((u64)wk.avg_speed_x100 * 62137u + 50000u) / 100000u)
+                         : wk.avg_speed_x100);
+}
+
 static const char *sport_label(u32 sport) {
   switch (sport) {
     case SB_SPORT_RUNNING:    return L->sport_running;
@@ -378,16 +390,16 @@ static void draw_active_overview(u32 accent) {
   }
 
   /* HERO 2 & 3: Two side-by-side stat cards (Avg Speed + Calories Burned) */
-  /* Left card: Average Speed */
+  /* Left card: average pace on foot, average speed otherwise (the other is on page 2) */
+  i32 foot = on_foot(wk.sport);
+  char main_str[16];
+  if (foot) fmt_pace(main_str, wk.pace_sec_km, imperial);
+  else fmt_avg_speed(main_str, imperial);
   sb_rect(54, 230, 168, 114, 22, SURFACE);
-  draw_fitted(138, 252, L->avg_speed, 15, 11, 152.0f, SB_SEMIBOLD | SB_CENTER, GREY);
-  u32 avg_spd_x100 = imperial
-      ? (u32)(((u64)wk.avg_speed_x100 * 62137u + 50000u) / 100000u)
-      : wk.avg_speed_x100;
-  char spd_str[16];
-  fmt_dec1(spd_str, avg_spd_x100);
-  sb_puts(138, 290, spd_str, 38, SB_BOLD | SB_CENTER | SB_TABULAR, WHITE);
-  sb_puts(138, 324, imperial ? "mph" : "km/h", 18, SB_MEDIUM | SB_CENTER, accent);
+  draw_fitted(138, 252, foot ? L->pace : L->avg_speed, 15, 11, 152.0f, SB_SEMIBOLD | SB_CENTER, GREY);
+  sb_puts(138, 290, main_str, 38, SB_BOLD | SB_CENTER | SB_TABULAR, WHITE);
+  sb_puts(138, 324, foot ? (imperial ? "/mi" : "/km") : (imperial ? "mph" : "km/h"), 18,
+          SB_MEDIUM | SB_CENTER, accent);
 
   /* Right card: Calories Burned */
   sb_rect(234, 230, 168, 114, 22, SURFACE);
@@ -419,9 +431,11 @@ static void draw_active_controls(u32 accent) {
   sb_ring(SB_MID, SB_MID, 223, 4, 0, 360, fade(paused ? AMBER : accent, 120));
   sb_puts(SB_MID, 62, is_runstr ? "RUNSTR" : "KRATOS", 20, SB_BOLD | SB_CENTER, VIOLET);
 
-  /* Secondary metrics strip: Pace, Current Speed, Elevation D+ */
-  char pace_str[16], cur_str[16], elev_str[16];
-  fmt_pace(pace_str, wk.pace_sec_km, imperial);
+  /* Secondary metrics strip: Pace or Average Speed, Current Speed, Elevation D+ */
+  char other_str[16], cur_str[16], elev_str[16];
+  i32 foot = on_foot(wk.sport);
+  if (foot) fmt_avg_speed(other_str, imperial);
+  else fmt_pace(other_str, wk.pace_sec_km, imperial);
   u32 cur_spd_x100 = imperial
       ? (u32)(((u64)wk.cur_speed_x100 * 62137u + 50000u) / 100000u)
       : wk.cur_speed_x100;
@@ -431,8 +445,8 @@ static void draw_active_controls(u32 accent) {
   ep = append_u32(elev_str, ep, elev);
   append_str(elev_str, ep, imperial ? "ft" : "m");
 
-  draw_fitted(114, 114, L->pace, 14, 10, 96.0f, SB_SEMIBOLD | SB_CENTER, GREY);
-  sb_puts(114, 144, pace_str, 26, SB_BOLD | SB_CENTER | SB_TABULAR, WHITE);
+  draw_fitted(114, 114, foot ? L->avg_speed : L->pace, 14, 10, 96.0f, SB_SEMIBOLD | SB_CENTER, GREY);
+  sb_puts(114, 144, other_str, 26, SB_BOLD | SB_CENTER | SB_TABULAR, WHITE);
 
   draw_fitted(228, 114, L->cur_speed, 14, 10, 96.0f, SB_SEMIBOLD | SB_CENTER, GREY);
   sb_puts(228, 144, cur_str, 26, SB_BOLD | SB_CENTER | SB_TABULAR, WHITE);
